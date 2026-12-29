@@ -1,6 +1,9 @@
 // Synthesised sound, so there are no asset files to load.
+import { PULL_UP_WAV } from './voice.js';
+import { threats } from './game.js';
+
 export function createAudio() {
-  let ac, engine, engineGain, noise, muted = false, beepT = 0;
+  let ac, engine, engineGain, noise, voice, muted = false, beepT = 0, voiceT = 0;
 
   function start() {
     if (ac) return ac.resume();
@@ -16,6 +19,29 @@ export function createAudio() {
     engineGain = ac.createGain(); engineGain.gain.value = 0;
     src.connect(engine).connect(engineGain).connect(ac.destination);
     src.start();
+    const bytes = Uint8Array.from(atob(PULL_UP_WAV), (c) => c.charCodeAt(0));
+    ac.decodeAudioData(bytes.buffer, (buffer) => (voice = buffer));
+  }
+  function say() {
+    if (!voice || muted) return;
+    const s = ac.createBufferSource(), band = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = voice;
+    band.type = 'bandpass'; band.frequency.value = 1400; band.Q.value = 0.6; // cockpit speaker
+    g.gain.value = 1.4;
+    s.connect(band).connect(g).connect(ac.destination);
+    s.start();
+  }
+  // A tone that holds its volume for the whole duration (tone() fades out).
+  function beep(freq, dur, vol) {
+    if (!ac || muted) return;
+    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+    o.type = 'square';
+    o.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t);
+    g.gain.setValueAtTime(vol, t + dur - 0.01);
+    g.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(g).connect(ac.destination);
+    o.start(t); o.stop(t + dur);
   }
   function tone(freq, dur, type = 'square', vol = 0.06, to = freq) {
     if (!ac || muted) return;
@@ -55,10 +81,18 @@ export function createAudio() {
       engineGain.gain.setTargetAtTime(live ? 0.04 + p.throttle * 0.12 : 0, ac.currentTime, 0.1);
       if (!live) return;
       engine.frequency.setTargetAtTime(180 + p.throttle * 700 + p.speed, ac.currentTime, 0.1);
+      const { incoming, locking, pullUp } = threats(g);
+      voiceT -= dt;
+      if (pullUp && voiceT <= 0) { say(); voiceT = 1.8; }
       beepT -= dt;
-      if (beepT <= 0) {
-        if (g.missiles.some((m) => m.hostile && !m.decoy)) { tone(980, 0.09, 'square', 0.09); beepT = 0.18; }
-        else if (g.laserOn) { tone(2200, 0.1, 'sawtooth', 0.04, 1500); beepT = 0.09; }
+      if (incoming.length) {
+        // Long, loud tone while a missile is inbound.
+        if (beepT <= 0) { beep(960, 0.8, 0.14); beepT = 0.9; }
+      } else if (locking) {
+        // Rapid beeps while an enemy is acquiring a lock.
+        if (beepT <= 0 || beepT > 0.12) { beep(1650, 0.055, 0.1); beepT = 0.11; }
+      } else if (beepT <= 0) {
+        if (g.laserOn) { tone(2200, 0.1, 'sawtooth', 0.04, 1500); beepT = 0.09; }
         else if (p.stalled && !p.onGround) { tone(320, 0.2); beepT = 0.4; }
       }
     },

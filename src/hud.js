@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { WEAPONS } from './config.js';
 import { attitude, forwardOf } from './flight.js';
-import { objectiveText, currentWeapon } from './game.js';
+import { objectiveText, currentWeapon, threats } from './game.js';
 
 const GREEN = '#53ff9a', AMBER = '#ffc247', RED = '#ff5148';
 const v = new THREE.Vector3();
@@ -70,6 +70,16 @@ export function createHud(canvas) {
     circle(x, y, r, '#8c96a5', 3);
   }
 
+  // Three gear lamps: green when down and locked, amber while travelling.
+  function gearLamps(p) {
+    const x = W < 620 ? W / 2 + 70 : W / 2 + Math.min(70, W * 0.09), y = W < 620 ? H * 0.66 : H * 0.9;
+    const color = p.gearPos >= 1 ? GREEN : p.gearPos > 0 ? AMBER : '#333b46';
+    for (const [dx, dy] of [[9, -7], [0, 7], [18, 7]]) {
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(x + dx, y + dy, 5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
   function radar(g, att) {
     const tall = W < 620, R = tall ? 52 : Math.min(64, H * 0.16), range = 8000;
     const x = tall ? W - R - 12 : W / 2 - Math.min(150, W * 0.19), y = tall ? 66 + R : H - R - 10;
@@ -135,11 +145,12 @@ export function createHud(canvas) {
 
   function warnings(g) {
     const p = g.plane, list = [];
-    const incoming = g.missiles.filter((m) => m.hostile && !m.decoy);
+    const { incoming, locking, pullUp } = threats(g);
+    if (locking && !incoming.length) list.push(['ENEMY LOCKING - BREAK!', AMBER, true]);
     if (incoming.length) list.push([`MISSILE ${(Math.min(...incoming.map((m) => m.pos.distanceTo(p.pos))) / 1000).toFixed(1)} km - FLARE!`, RED, true]);
     else if (g.enemies.some((e) => e.def.gun && e.pos.distanceTo(p.pos) < 1200 && e.dir.angleTo(v.copy(p.pos).sub(e.pos)) < 0.25)) list.push(['BANDIT ON YOU - BREAK!', AMBER, true]);
     if (!p.onGround && p.stalled) list.push(['STALL - ADD POWER', RED, true]);
-    if (!p.onGround && !p.gear && p.vspeed < -20 && p.pos.y < -p.vspeed * 4) list.push(['PULL UP', RED, true]);
+    if (pullUp) list.push(['PULL UP', RED, true]);
     if (g.phase === 'return' && !p.onGround && !p.gear && p.pos.y < 220) list.push(['GEAR DOWN', AMBER, true]);
     if (p.fuel <= 0) list.push(['FLAMEOUT - GLIDE', RED]);
     else if (p.fuel < 25) list.push(['BINGO FUEL', AMBER]);
@@ -152,7 +163,7 @@ export function createHud(canvas) {
     ctx.clearRect(0, 0, W, H);
     const p = g.plane, att = attitude(p);
     targeting(g, camera);
-    if (view === 0) cockpit(att);
+    if (view === 0) { cockpit(att); gearLamps(p); }
 
     const compact = H < 500;
     const ly = H * 0.34;
@@ -177,7 +188,8 @@ export function createHud(canvas) {
       const ammo = key === 'laser' ? (g.overheated ? 'HOT' : `${Math.round(g.laserHeat * 100)}% heat`) : g.ammo[key];
       text(`${WEAPONS[key].name}  ${ammo}`, 12, 52, 12, AMBER, 'left');
     }
-    text(`FLARES ${g.flares}   GEAR ${p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
+    const moving = p.gearPos > 0 && p.gearPos < 1;
+    text(`FLARES ${g.flares}   GEAR ${moving ? 'MOVING' : p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
     text(`R${g.round.n}  SCORE ${g.score}`, 12, 84, 11, '#fff', 'left');
 
     radar(g, att);

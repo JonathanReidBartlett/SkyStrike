@@ -12,7 +12,7 @@ export function createPlane(fuel = 100) {
     pos: new THREE.Vector3(0, FLIGHT.gearHeight, RUNWAY.halfLen - 100),
     quat: new THREE.Quaternion(),
     speed: 0, throttle: 0, fuel, hp: 100,
-    gear: true, onGround: true, stalled: false, vspeed: 0,
+    gear: true, gearPos: 1, stick: { pitch: 0, roll: 0, brake: false }, onGround: true, stalled: false, vspeed: 0,
   };
 }
 
@@ -36,6 +36,8 @@ export const onRunway = (pos) => Math.abs(pos.x) <= RUNWAY.halfWidth && Math.abs
 export function stepPlane(p, input, dt, env = {}) {
   p.throttle = p.fuel > 0 ? clamp(input.throttle, 0, 1) : 0;
   const ab = p.throttle > 0.92;
+  p.stick = { pitch: input.pitch, roll: input.roll, brake: !!input.brake };
+  p.gearPos = clamp(p.gearPos + (p.gear ? dt : -dt) / 2.2, 0, 1); // 2.2 s to travel
   p.fuel = Math.max(0, p.fuel - dt * (ab ? 0.9 : 0.06 + p.throttle * 0.28));
   const thrust = ab ? FLIGHT.abThrust : (p.throttle / 0.92) * FLIGHT.milThrust;
   const drag = FLIGHT.drag * p.speed * p.speed + (p.gear ? 0.0001 * p.speed * p.speed : 0) + (input.brake ? 7 : 0);
@@ -97,7 +99,7 @@ export function stepPlane(p, input, dt, env = {}) {
   if (p.pos.y <= ground + FLIGHT.gearHeight) {
     const a = attitude(p);
     if (!onRunway(p.pos)) return { crash: 'Hit the ground' };
-    if (!p.gear) return { crash: 'Landed with the gear up' };
+    if (p.gearPos < 0.9) return { crash: 'Landed with the gear up' };
     if (p.vspeed < -16) return { crash: 'Came down too hard' };
     if (Math.abs(a.bank) > 0.3) return { crash: 'Wing hit the runway' };
     if (a.pitch < -0.14) return { crash: 'Nose hit first' };

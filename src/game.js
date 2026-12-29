@@ -6,6 +6,7 @@ import { heightAt } from './terrain.js';
 
 const V = () => new THREE.Vector3();
 const rand = (a, b) => a + Math.random() * (b - a);
+const LOCK_TIME = 2.4;
 const angleBetween = (a, b) => Math.acos(Math.min(1, Math.max(-1, a.dot(b))));
 
 export function createGame(n) {
@@ -15,7 +16,7 @@ export function createGame(n) {
   return {
     round, weather: WEATHER[round.weather], plane: createPlane(round.fuel),
     weapons, ammo, weapon: weapons.length > 1 ? 1 : 0, flares: 30,
-    enemies: [], queue: [...round.enemies], shots: [], missiles: [], decoys: [], events: [],
+    enemies: [], wrecks: [], queue: [...round.enemies], shots: [], missiles: [], decoys: [], events: [],
     phase: 'takeoff', reason: '', time: 0, airTime: 0, maxAlt: 0, score: 0, kills: 0,
     target: null, lockTime: 0, locked: false, laserHeat: 0, overheated: false, laserOn: false,
     gunCooldown: 0, flareCooldown: 0, spawnTimer: 2, nextId: 1,
@@ -54,7 +55,7 @@ function spawn(g) {
   pos.y = Math.max(heightAt(pos.x, pos.z) + 500, p.pos.y + rand(-200, 400));
   const e = {
     id: g.nextId++, type, def, pos, hp: def.hp, dir: p.pos.clone().sub(pos).normalize(),
-    missiles: def.missiles, gunCd: 2, missileCd: rand(5, 9), evade: 0, jink: V(), dead: false,
+    missiles: def.missiles, gunCd: 2, missileCd: rand(5, 9), lockT: 0, evade: 0, jink: V(), dead: false,
   };
   g.enemies.push(e);
   emit(g, 'message', { text: `${def.name} INBOUND` });
@@ -68,6 +69,10 @@ function damageEnemy(g, e, amount) {
     g.kills++;
     g.score += e.def.score;
     emit(g, 'explosion', { pos: e.pos.clone(), big: e.type === 'boss' });
+    g.wrecks.push({
+      pos: e.pos.clone(), vel: e.dir.clone().multiplyScalar(e.def.speed * 0.7), def: e.def, age: 0,
+      spin: V().set(rand(-2.5, 2.5), rand(-1, 1), rand(-4, 4)),
+    });
     emit(g, 'message', { text: `${e.def.name} DOWN` });
   } else if (Math.random() < 0.4) e.evade = 2.5;
 }
@@ -90,6 +95,7 @@ export function dropFlares(g) {
       m.decoy = g.decoys[g.decoys.length - 1];
     }
   }
+  for (const e of g.enemies) if (e.lockT > 0 && Math.random() < 0.5) e.lockT = 0; // flares can break a lock
   emit(g, 'flare');
 }
 
@@ -186,7 +192,7 @@ function updateEnemy(g, e, dt) {
   e.pos.addScaledVector(e.dir, speed * dt);
   e.pos.y = Math.max(e.pos.y, heightAt(e.pos.x, e.pos.z) + 80);
 
-  if (p.onGround || !def.gun) return;
+  if (p.onGround || !def.gun) { e.lockT = 0; return; }
   const aim = angleBetween(e.dir, toN);
   if (dist < 1100 && aim < 0.14 && e.gunCd <= 0) {
     e.gunCd = e.type === 'ace' || e.type === 'boss' ? 0.14 : 0.24;
@@ -195,11 +201,29 @@ function updateEnemy(g, e, dt) {
     g.shots.push({ pos: e.pos.clone(), vel: dir.multiplyScalar(950), life: 1.4, hostile: true, damage: e.type === 'fighter' ? 1.4 : 2 });
   }
   const incoming = g.missiles.filter((m) => m.hostile).length;
-  if (e.missiles > 0 && e.missileCd <= 0 && dist > 900 && dist < 4500 && aim < 0.5 && incoming < 2) {
-    e.missiles--;
-    e.missileCd = rand(9, 14);
-    launch(g, e.pos, e.dir, { speed: 390, turn: 0.9, damage: 34, life: 13 }, null, true);
+  // An enemy has to hold its lock before it can fire, which gives the player time to break it.
+  if (e.missiles > 0 && e.missileCd <= 0 && dist > 700 && dist < 4500 && aim < 0.5 && incoming < 2) {
+    e.lockT += dt;
+    if (e.lockT >= LOCK_TIME) {
+      e.lockT = 0;
+      e.missiles--;
+      e.missileCd = rand(9, 14);
+      launch(g, e.pos, e.dir, { speed: 390, turn: 0.9, damage: 34, life: 13 }, null, true);
+    }
+  } else e.lockT = 0;
+}
+
+/** What should be alarming the pilot right now. Shared by the HUD and the audio. */
+export function threats(g) {
+  const p = g.plane;
+  const incoming = g.missiles.filter((m) => m.hostile && !m.decoy);
+  let pullUp = false;
+  if (!p.onGround && p.vspeed < -18) {
+    const f = forwardOf(p.quat), ahead = 4; // seconds of look-ahead
+    const x = p.pos.x + f.x * p.speed * ahead, z = p.pos.z + f.z * p.speed * ahead;
+    pullUp = p.pos.y + p.vspeed * ahead < heightAt(x, z) + FLIGHT.gearHeight;
   }
+  return { incoming, locking: g.enemies.some((e) => e.lockT > 0), pullUp };
 }
 
 // True if the segment a->b passes within r of point c (stops fast rounds tunnelling).
@@ -248,6 +272,14 @@ function updateProjectiles(g, dt) {
     }
     if (m.pos.y < heightAt(m.pos.x, m.pos.z)) m.life = 0;
   }
+  for (const w of g.wrecks) {
+    w.age += dt;
+    w.vel.y -= 30 * dt;
+    w.vel.multiplyScalar(1 - 0.18 * dt);
+    w.pos.addScaledVector(w.vel, dt);
+    if (w.pos.y <= heightAt(w.pos.x, w.pos.z) + 2) { w.landed = true; emit(g, 'explosion', { pos: w.pos.clone(), big: true }); }
+  }
+  g.wrecks = g.wrecks.filter((w) => !w.landed);
   for (const d of g.decoys) { d.pos.addScaledVector(d.vel, dt); d.life -= dt; }
   g.shots = g.shots.filter((s) => s.life > 0);
   g.missiles = g.missiles.filter((m) => m.life > 0);

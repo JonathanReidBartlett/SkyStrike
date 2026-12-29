@@ -3,34 +3,10 @@ import * as THREE from 'three';
 import { RUNWAY } from './config.js';
 import { heightAt } from './terrain.js';
 import { forwardOf } from './flight.js';
+import { makeJet, animateJet } from './jet.js';
 
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 const glow = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, fog: false });
-
-export function makeJet(color, scale = 1) {
-  const g = new THREE.Group();
-  const body = mat(color), dark = mat(0x222831);
-  const add = (geo, m, x, y, z) => { const mesh = new THREE.Mesh(geo, m); mesh.position.set(x, y, z); g.add(mesh); return mesh; };
-  const flat = (pts, m, y) => {
-    const s = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, z)));
-    const geo = new THREE.ExtrudeGeometry(s, { depth: 0.18, bevelEnabled: false });
-    geo.rotateX(Math.PI / 2);
-    return add(geo, m, 0, y, 0);
-  };
-  add(new THREE.CylinderGeometry(0.85, 0.7, 10, 8).rotateX(Math.PI / 2), body, 0, 0, 0);
-  add(new THREE.ConeGeometry(0.85, 4, 8).rotateX(-Math.PI / 2), body, 0, 0, -7);
-  add(new THREE.SphereGeometry(0.7, 8, 6).scale(0.85, 0.8, 2), dark, 0, 0.65, -3.2);
-  flat([[0, -3], [6.5, 2.4], [6.5, 3.4], [0, 3], [-6.5, 3.4], [-6.5, 2.4]], body, 0);
-  flat([[0, 3], [3.2, 5.6], [3.2, 6.3], [0, 5.6], [-3.2, 6.3], [-3.2, 5.6]], body, 0.1);
-  for (const side of [-1, 1]) {
-    const fin = add(new THREE.BoxGeometry(0.15, 2.4, 1.6), body, side * 1.1, 1.4, 4.2);
-    fin.rotation.z = -side * 0.3;
-  }
-  const burner = add(new THREE.ConeGeometry(0.55, 3.5, 8).rotateX(Math.PI / 2), glow(0xffa53a, 0.85), 0, 0, 6.6);
-  g.userData.burner = burner;
-  g.scale.setScalar(scale);
-  return g;
-}
 
 export function createWorld(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
@@ -131,31 +107,31 @@ export function createWorld(canvas) {
   scene.add(rain);
   const seeds = Array.from({ length: 900 }, () => new THREE.Vector3(Math.random() * 120 - 60, Math.random() * 80 - 40, Math.random() * 120 - 60));
 
-  const player = makeJet(0x8796a8);
-  const gear = new THREE.Group();
-  for (const [x, z] of [[0, -4], [-1.8, 1.5], [1.8, 1.5]]) {
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 1.8), mat(0x999999));
-    leg.position.set(x, -1.3, z);
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.35, 10).rotateZ(Math.PI / 2), mat(0x111111));
-    wheel.position.set(x, -2.15, z);
-    gear.add(leg, wheel);
-  }
-  player.add(gear);
+  const player = makeJet(0x8d9cad);
   scene.add(player);
 
   // Pools keyed by the game objects they represent
-  const enemyMeshes = new Map(), missileMeshes = new Map(), decoyMeshes = new Map();
+  const wreckMeshes = new Map(), enemyMeshes = new Map(), missileMeshes = new Map(), decoyMeshes = new Map();
   const tracerGeo = new THREE.BoxGeometry(0.5, 0.5, 16);
   const tracers = Array.from({ length: 160 }, () => { const m = new THREE.Mesh(tracerGeo, glow(0xffe066)); m.visible = false; scene.add(m); return m; });
   const missileGeo = new THREE.CylinderGeometry(0.45, 0.45, 5, 6).rotateX(Math.PI / 2);
   const flareGeo = new THREE.SphereGeometry(2, 6, 4);
-  const smokeGeo = new THREE.IcosahedronGeometry(1, 0);
+  // Soft round sprite for smoke, fire and sparks
+  const blob = document.createElement('canvas');
+  blob.width = blob.height = 64;
+  const bc = blob.getContext('2d'), grad = bc.createRadialGradient(32, 32, 2, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.55, 'rgba(255,255,255,.6)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  bc.fillStyle = grad;
+  bc.fillRect(0, 0, 64, 64);
+  const soft = new THREE.CanvasTexture(blob);
   const particles = [];
   const puffAt = (p, color, size, life, vel, grow) => {
-    if (particles.length > 500) return;
-    const m = new THREE.Mesh(smokeGeo, new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false }));
+    if (particles.length > 800) return;
+    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: soft, color, transparent: true, depthWrite: false }));
     m.position.copy(p);
-    m.scale.setScalar(size);
+    m.scale.setScalar(size * 2.4);
     scene.add(m);
     particles.push({ m, life, max: life, vel, grow });
   };
@@ -194,15 +170,29 @@ export function createWorld(canvas) {
     player.position.copy(p.pos);
     player.quaternion.copy(p.quat);
     player.visible = view !== 0 && game.phase !== 'failed';
-    gear.visible = p.gear;
-    player.userData.burner.visible = p.throttle > 0.92;
+    animateJet(player, {
+      pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos,
+      flaps: p.gearPos > 0.5 && p.speed < 160 ? 1 : p.speed < 95 ? 0.6 : 0,
+    }, dt);
     gates.visible = game.phase === 'return' && !p.onGround;
     forwardOf(p.quat, fwd);
 
     sync(enemyMeshes, game.enemies, (e) => makeJet(e.def.color, e.def.size * 1.4), (e, m) => {
       m.position.copy(e.pos);
       m.lookAt(tmp.copy(e.pos).sub(e.dir));
+      animateJet(m, { throttle: 0.95, roll: e.evade > 0 ? Math.sin(game.time * 3 + e.id) : 0, pitch: e.dir.y }, dt);
       if (e.hp < e.def.hp * 0.5 && Math.random() < 0.3) puffAt(e.pos, 0x333333, 4, 1.2, new THREE.Vector3(), 6);
+    });
+    sync(wreckMeshes, game.wrecks, (w) => {
+      const m = makeJet(0x2a2623, w.def.size * 1.4);
+      m.userData.wing.visible = false; // one wing is blown off
+      for (const f of m.userData.surfaces.flames) f.visible = false;
+      return m;
+    }, (w, m) => {
+      m.position.copy(w.pos);
+      m.rotation.set(w.spin.x * w.age, w.spin.y * w.age, w.spin.z * w.age);
+      if (Math.random() < 0.8) puffAt(w.pos, 0x262626, 5 * w.def.size, 2.6, new THREE.Vector3(0, 6, 0), 7);
+      if (Math.random() < 0.6) puffAt(w.pos, 0xff7a18, 3.5 * w.def.size, 0.35, new THREE.Vector3(), 4);
     });
     sync(missileMeshes, game.missiles, (mi) => new THREE.Mesh(missileGeo, glow(mi.hostile ? 0xff5533 : 0xf4f4f4)), (mi, m) => {
       m.position.copy(mi.pos);
@@ -238,8 +228,8 @@ export function createWorld(canvas) {
       q.life -= dt;
       if (q.life <= 0) { scene.remove(q.m); q.m.material.dispose(); particles.splice(i, 1); continue; }
       q.m.position.addScaledVector(q.vel, dt);
-      q.m.scale.addScalar(q.grow * dt);
-      q.m.material.opacity = q.life / q.max;
+      q.m.scale.addScalar(q.grow * 2 * dt);
+      q.m.material.opacity = (q.life / q.max) * Math.min(1, q.m.position.distanceTo(camera.position) / 90);
     }
 
     // Camera: 0 cockpit, 1 chase, 2 side

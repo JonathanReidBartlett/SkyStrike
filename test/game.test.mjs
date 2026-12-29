@@ -1,7 +1,7 @@
 // Headless checks: the flight model can take off and land, and rounds progress.
 import test from 'node:test';
 import assert from 'node:assert';
-import { createGame, stepGame } from '../src/game.js';
+import { createGame, stepGame, threats } from '../src/game.js';
 import { autoland, steer } from '../src/autopilot.js';
 import { getRound, CAMPAIGN_LENGTH } from '../src/config.js';
 
@@ -64,4 +64,41 @@ test('combat rounds 2 and 3 are winnable', () => {
     }
     assert.ok(wins, `bot could not clear round ${n}`);
   }
+});
+
+test('a destroyed enemy falls as wreckage, then hits the ground', () => {
+  const g = createGame(2);
+  run(g, climb, 60, () => g.enemies.length > 0);
+  const e = g.enemies[0];
+  e.hp = 1;
+  g.shots.push({ pos: e.pos.clone(), vel: e.dir.clone().multiplyScalar(e.def.speed), life: 1, hostile: false, damage: 50 });
+  stepGame(g, climb(g), DT);
+  assert.strictEqual(g.enemies.length, 0);
+  assert.strictEqual(g.wrecks.length, 1);
+  const top = g.wrecks[0].pos.y;
+  run(g, climb, 3, () => false);
+  assert.ok(g.wrecks[0].pos.y < top, 'wreck should be falling');
+  assert.ok(run(g, climb, 90, () => g.wrecks.length === 0), 'wreck never landed');
+});
+
+test('enemies hold a lock before firing a missile', () => {
+  const g = createGame(4);
+  let locked = 0, launched = false;
+  run(g, climb, 120, () => {
+    if (threats(g).locking) locked += DT;
+    launched ||= g.missiles.some((m) => m.hostile);
+    g.plane.hp = 100;
+    return launched;
+  });
+  assert.ok(launched && locked >= 2, `launched ${launched}, locking for ${locked.toFixed(1)} s`);
+});
+
+test('pull up warning fires in a dive toward the ground only', () => {
+  const g = createGame(1), p = g.plane;
+  Object.assign(p, { onGround: false, speed: 200, vspeed: -80 });
+  p.pos.set(0, 200, 0);
+  p.quat.setFromAxisAngle(p.pos.clone().set(1, 0, 0), -0.5);
+  assert.ok(threats(g).pullUp);
+  p.pos.y = 3000;
+  assert.ok(!threats(g).pullUp);
 });

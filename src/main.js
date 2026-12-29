@@ -57,6 +57,10 @@ function menu() {
 
 function brief(n) {
   selected = n;
+  // Drop the finished mission, or the frame loop would put its result screen back up.
+  game = null;
+  audio.silence();
+  hud.clear();
   const r = getRound(n);
   const arms = Object.values(WEAPONS).filter((w) => w.unlock <= n).map((w) => w.name);
   $('btitle').textContent = `Round ${n}: ${r.name}`;
@@ -116,7 +120,7 @@ $('restart').onclick = start;
 $('quit').onclick = menu;
 $('retry').onclick = start;
 $('home').onclick = menu;
-$('next').onclick = () => brief(game.round.n + 1);
+$('next').onclick = () => brief(selected + 1);
 $('sound').onclick = () => { audio.start(); $('sound').textContent = audio.toggle() ? 'Sound: off' : 'Sound: on'; };
 $('invert').onchange = (e) => { save.invert = e.target.checked; persist(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && !paused) action('pause'); });
