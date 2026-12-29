@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import * as shop from '../src/arsenal.js';
-import { createGame, stepGame, dropFlares } from '../src/game.js';
+import { createGame, stepGame, dropFlares, jettisonTanks } from '../src/game.js';
 import { WEAPONS } from '../src/config.js';
 
 const DT = 1 / 60;
@@ -52,7 +52,7 @@ test('armor, shield, repair, tank and flares take effect', () => {
   const r = airborne(loadout({ repair: 1 }));
   r.plane.hp = 30; fly(r, 5);
   assert.ok(r.plane.hp > 35);
-  assert.ok(createGame(1, loadout({ tank: 2 })).plane.fuel === createGame(1, loadout()).plane.fuel + 60);
+  assert.strictEqual(createGame(1, loadout({ tank: 2 })).plane.fuel, createGame(1, loadout()).plane.fuel + 69);
   assert.strictEqual(createGame(1, loadout({ flares: 2 })).flares, 60);
   const f = airborne(loadout()); dropFlares(f);
   assert.strictEqual(f.flares, 0, 'no flares carried, none to drop');
@@ -101,4 +101,27 @@ test('rewards favour speed, fuel and ammo savings; replays pay half', () => {
   assert.ok(make(60, 80) > make(60, 20));
   const g = createGame(3);
   assert.ok(shop.rewards(g, false).total <= Math.ceil(shop.rewards(g, true).total / 2));
+});
+
+test('drop tanks add fuel, cost speed, drain first and can be jettisoned once airborne', () => {
+  const top = (items) => { const g = airborne(loadout(items)); g.enemies = []; fly(g, 60, () => ({ throttle: 0.9 })); return g; };
+  const clean = top({}), heavy = top({ tank: 1 });
+  assert.ok(heavy.plane.speed < clean.plane.speed * 0.95, 'tanks should slow the jet');
+  assert.ok(heavy.plane.ext < 46 && heavy.plane.fuel - heavy.plane.ext > 99.9, 'external fuel is used first');
+  const internal = heavy.plane.fuel - heavy.plane.ext;
+  assert.ok(jettisonTanks(heavy));
+  assert.ok(Math.abs(heavy.plane.fuel - internal) < 1e-9);
+  assert.strictEqual(heavy.dropped.length, 2);
+  assert.ok(!jettisonTanks(heavy));
+  fly(heavy, 50, () => ({ throttle: 0.9 }));
+  assert.ok(heavy.plane.speed > clean.plane.speed * 0.97, 'speed should recover');
+  assert.ok(!jettisonTanks(createGame(1)), 'not on the ground');
+});
+
+test('full afterburner on internal fuel lasts around four minutes', () => {
+  const g = airborne(loadout());
+  g.enemies = [];
+  fly(g, 30, () => ({ throttle: 1 }));
+  const seconds = 100 / ((100 - g.plane.fuel) / 30);
+  assert.ok(seconds > 200 && seconds < 300, `${seconds}`);
 });

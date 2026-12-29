@@ -9,7 +9,7 @@ const v = new THREE.Vector3();
 
 export function createHud(canvas) {
   const ctx = canvas.getContext('2d');
-  let W = 0, H = 0, message = '', messageT = 0, hitT = 0;
+  let keys = false, W = 0, H = 0, message = '', messageT = 0, hitT = 0;
 
   function resize(w, h) {
     const r = Math.min(window.devicePixelRatio, 2);
@@ -147,7 +147,7 @@ export function createHud(canvas) {
     const p = g.plane, list = [];
     const { incoming, locking, pullUp } = threats(g);
     if (locking && !incoming.length) list.push(['ENEMY LOCKING - BREAK!', AMBER, true]);
-    if (incoming.length) list.push([`MISSILE ${(Math.min(...incoming.map((m) => m.pos.distanceTo(p.pos))) / 1000).toFixed(1)} km - FLARE!`, RED, true]);
+    if (incoming.length) list.push([`MISSILE ${(Math.min(...incoming.map((m) => m.pos.distanceTo(p.pos))) / 1000).toFixed(1)} km - ${keys ? 'PRESS X' : 'FLARE!'}`, RED, true]);
     else if (g.enemies.some((e) => e.def.gun && e.pos.distanceTo(p.pos) < 1200 && e.dir.angleTo(v.copy(p.pos).sub(e.pos)) < 0.25)) list.push(['BANDIT ON YOU - BREAK!', AMBER, true]);
     if (!p.onGround && p.stalled) list.push(['STALL - ADD POWER', RED, true]);
     if (pullUp) list.push(['PULL UP', RED, true]);
@@ -160,6 +160,7 @@ export function createHud(canvas) {
   }
 
   function draw(g, camera, view, dt, extra = {}) {
+    keys = extra.keys;
     ctx.clearRect(0, 0, W, H);
     const p = g.plane, att = attitude(p);
     targeting(g, camera);
@@ -182,8 +183,8 @@ export function createHud(canvas) {
       ctx.fillStyle = color; ctx.fillRect(52, y - 5, 0.9 * Math.max(0, val), 10);
     };
     bar('HULL', p.hp, 18, p.hp < 35 ? RED : GREEN);
-    bar('FUEL', Math.min(100, p.fuel), 34, p.fuel < 25 ? AMBER : '#6fc3ff');
-    if (p.fuel > 100) text(`+${Math.round(p.fuel - 100)}`, 146, 34, 11, '#6fc3ff', 'left');
+    bar('FUEL', Math.min(100, p.fuel - p.ext), 34, p.fuel < 25 ? AMBER : '#6fc3ff');
+    if (p.tanks) text(p.ext > 0 ? `+${Math.ceil(p.ext)} TANKS` : 'TANKS EMPTY', 146, 34, 11, p.ext > 0 ? '#6fc3ff' : AMBER, 'left');
     if (g.kit.shield) { ctx.fillStyle = '#b48cff'; ctx.fillRect(52, 6, 90 * (g.shield / g.kit.shield), 4); }
     const key = currentWeapon(g);
     if (key) {
@@ -191,8 +192,9 @@ export function createHud(canvas) {
       text(`${WEAPONS[key].name}  ${ammo}`, 12, 52, 12, AMBER, 'left');
     }
     const moving = p.gearPos > 0 && p.gearPos < 1;
-    text(`FLARES ${g.flares}   GEAR ${moving ? 'MOVING' : p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
+    text(`FLARES ${g.flares}${extra.keys ? ' [X]' : ''}   GEAR ${moving ? 'MOVING' : p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
     text(`R${g.round.n}  SCORE ${g.score}  TIME ${Math.floor(g.airTime)}s`, 12, 84, 11, '#fff', 'left');
+    if (p.tanks && !p.onGround && p.ext <= 0) text(keys ? 'PRESS R TO DROP TANKS' : 'TAP TANKS TO DROP', W / 2, H * 0.74, 13, AMBER);
     if (g.kit.towed) text(`TOWED DECOY ${g.towed}`, 12, 100, 11, '#fff', 'left');
     if (p.onGround && g.phase === 'takeoff') {
       const rotate = p.speed >= FLIGHT.rotateSpeed;

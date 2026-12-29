@@ -4,6 +4,10 @@ export const RUNWAY = { halfLen: 1500, halfWidth: 45 };
 export const FLIGHT = {
   gearHeight: 3.3, rotateSpeed: 92, stallSpeed: 74, // 179 kt and 144 kt
   milThrust: 22, abThrust: 34, drag: 0.00029, airbrake: 3, wheelBrake: 2.5,
+  // Fuel is % of internal tanks per second: full afterburner lasts about 4 minutes.
+  abBurn: 0.42, idleBurn: 0.02, throttleBurn: 0.13,
+  // Each external tank fit adds drag and costs some performance until jettisoned.
+  tankDrag: 0.18, tankPenalty: 0.06,
   pitchRate: 0.85, rollRate: 2.4,
 };
 

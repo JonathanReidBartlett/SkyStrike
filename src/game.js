@@ -16,11 +16,13 @@ export function createGame(n, loadout = defaultLoadout()) {
   setTheme(round.theme);
   const kit = arm(loadout);
   const plane = createPlane(round.fuel + kit.extraFuel);
+  plane.tanks = kit.tanks;
+  plane.ext = kit.extraFuel;
   plane.perf = 1 - 0.12 * Math.min(1, kit.load / (CAPACITY + 3)); // heavier jets are slower
   return {
     round, weather: WEATHER[round.weather], plane, kit, towed: kit.towed, shield: kit.shield, sinceHit: 99,
     weapons: kit.weapons, ammo: { ...kit.ammo }, ammoStart: { ...kit.ammo }, weapon: kit.selected, flares: kit.flares,
-    enemies: [], wrecks: [], queue: [...round.enemies], shots: [], missiles: [], decoys: [], events: [],
+    enemies: [], wrecks: [], dropped: [], queue: [...round.enemies], shots: [], missiles: [], decoys: [], events: [],
     phase: 'takeoff', reason: '', time: 0, airTime: 0, maxAlt: 0, score: 0, kills: 0,
     target: null, lockTime: 0, locked: false, laserHeat: 0, overheated: false, laserOn: false,
     gunCooldown: 0, flareCooldown: 0, spawnTimer: 2, nextId: 1,
@@ -105,6 +107,25 @@ export function dropFlares(g) {
   }
   for (const e of g.enemies) if (e.lockT > 0 && Math.random() < 0.5) e.lockT = 0; // flares can break a lock
   emit(g, 'flare');
+}
+
+export function jettisonTanks(g) {
+  const p = g.plane;
+  if (!p.tanks || p.onGround || finished(g)) return false;
+  const fwd = forwardOf(p.quat);
+  const stations = [[-3.5, -0.8], [3.5, -0.8], [0, -1.1]].slice(0, p.tanks > 1 ? 3 : 2);
+  for (const [x, y] of stations) {
+    g.dropped.push({
+      pos: V().set(x, y, 1.2).applyQuaternion(p.quat).add(p.pos), quat: p.quat.clone(), age: 0,
+      vel: fwd.clone().multiplyScalar(p.speed * 0.9).add(V().set(x * 1.5, -8, 0).applyQuaternion(p.quat)),
+    });
+  }
+  p.fuel = Math.max(0, p.fuel - p.ext);
+  p.ext = 0;
+  p.tanks = 0;
+  emit(g, 'jettison');
+  emit(g, 'message', { text: 'TANKS JETTISONED' });
+  return true;
 }
 
 function launch(g, from, dir, stats, target, hostile) {
@@ -303,6 +324,13 @@ function updateProjectiles(g, dt) {
     if (w.pos.y <= heightAt(w.pos.x, w.pos.z) + 2) { w.landed = true; emit(g, 'explosion', { pos: w.pos.clone(), big: true }); }
   }
   g.wrecks = g.wrecks.filter((w) => !w.landed);
+  for (const t of g.dropped) {
+    t.age += dt;
+    t.vel.y -= 30 * dt;
+    t.vel.multiplyScalar(1 - 0.25 * dt);
+    t.pos.addScaledVector(t.vel, dt);
+  }
+  g.dropped = g.dropped.filter((t) => t.age < 12 && t.pos.y > heightAt(t.pos.x, t.pos.z));
   for (const d of g.decoys) { d.pos.addScaledVector(d.vel, dt); d.life -= dt; }
   g.shots = g.shots.filter((s) => s.life > 0);
   g.missiles = g.missiles.filter((m) => m.life > 0);

@@ -2,7 +2,7 @@ import { createWorld } from './world.js';
 import { createHud } from './hud.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
-import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares } from './game.js';
+import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares, jettisonTanks } from './game.js';
 import { autoland } from './autopilot.js';
 import { getRound, WEATHER, CAMPAIGN_LENGTH } from './config.js';
 import { THEMES } from './terrain.js';
@@ -12,7 +12,14 @@ const $ = (id) => document.getElementById(id);
 const SAVE = 'skystrike-save-v1';
 let save = { unlocked: 1, best: {}, invert: false, coins: shop.START_COINS, owned: shop.starterItems(), loadout: shop.defaultLoadout() };
 try { save = { ...save, ...JSON.parse(localStorage.getItem(SAVE)) }; } catch {}
+// Drop tanks became standard issue: give them to saves made before that.
+if (!save.tanksIssued) {
+  if (!save.owned.includes('tank')) save.owned.push('tank');
+  save.loadout.items.tank ||= 1;
+  save.tanksIssued = true;
+}
 save.loadout = shop.sanitize(save.loadout, save.owned);
+const hasKeyboard = !matchMedia('(pointer: coarse)').matches;
 const persist = () => { try { localStorage.setItem(SAVE, JSON.stringify(save)); } catch {} };
 
 let world;
@@ -163,6 +170,7 @@ function action(a) {
   if (a === 'weapon') cycleWeapon(game);
   if (a === 'target') cycleTarget(game);
   if (a === 'flare') dropFlares(game);
+  if (a === 'tanks') jettisonTanks(game);
   if (a === 'gear' && !game.plane.onGround) game.plane.gear = !game.plane.gear;
   if (a === 'auto' && game.phase === 'return') {
     auto = auto ? null : {};
@@ -238,7 +246,8 @@ function frame(now) {
   // Auto-land is a training aid for the first three rounds.
   $('autobtn').hidden = !(game.phase === 'return' && game.round.n <= 3);
   world.update(game, view, dt);
-  hud.draw(game, world.camera, view, dt, { auto });
+  $('tankbtn').hidden = !game.plane.tanks;
+  hud.draw(game, world.camera, view, dt, { auto, keys: hasKeyboard });
   audio.update(game, dt);
   if (game.phase === 'won' || game.phase === 'failed') {
     if (!wasEnded) endTimer = 2;

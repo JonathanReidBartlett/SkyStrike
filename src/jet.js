@@ -144,6 +144,15 @@ const warning = (c) => {
   c.fillStyle = '#fff'; c.font = '900 40px Arial'; c.fillText('DANGER', 28, 142);
 };
 
+/** A 480 gallon style external tank, nose towards -Z. */
+export function makeTank() {
+  const tank = new THREE.Group();
+  mesh(tank, loft('tank', [[-2.9, 0.02, 0.02], [-2.3, 0.28, 0.28], [-1.3, 0.44, 0.44], [1.4, 0.44, 0.44], [2.4, 0.24, 0.24], [2.9, 0.03, 0.03]], 14), metal(0xb4bcc6));
+  mesh(tank, plate([[-0.75, 2.1], [0, 1.5], [0.75, 2.1], [0.75, 2.4], [-0.75, 2.4]], 0.05), metal(0x7c8693));
+  mesh(tank, cached(geoCache, 'band', () => new THREE.TorusGeometry(0.44, 0.025, 4, 16)), metal(0xd8b23c), 0, 0, -1.3);
+  return tank;
+}
+
 export function makeJet(color, scale = 1, livery = 'enemy') {
   const jet = new THREE.Group();
   const own = livery === 'player';
@@ -210,12 +219,13 @@ export function makeJet(color, scale = 1, livery = 'enemy') {
     ail.userData.side = s;
     surfaces.ailerons.push(ail);
     // Wingtip and underwing missiles
-    for (const [x, y, z] of [[6.85, 0, 2.6], [3.6, -0.55, 1.4]]) {
+    for (const [x, y, z] of [[6.85, 0, 2.6], [5.1, -0.45, 1.9]]) {
       mesh(wing, cached(geoCache, 'aam', () => new THREE.CylinderGeometry(0.13, 0.13, 3.2, 8).rotateX(Math.PI / 2)), white, s * x, y, z);
       mesh(wing, cached(geoCache, 'seeker', () => new THREE.ConeGeometry(0.13, 0.45, 8).rotateX(-Math.PI / 2)), dark, s * x, y, z - 1.8);
       mesh(wing, plate([[-0.38, 1.2], [0, 0.8], [0.38, 1.2], [0.38, 1.5], [-0.38, 1.5]], 0.04), white, s * x, y, z);
     }
-    mesh(wing, cached(geoCache, 'pylon', () => new THREE.BoxGeometry(0.1, 0.45, 1.4)), trim, s * 3.6, -0.28, 1.5);
+    mesh(wing, cached(geoCache, 'pylon', () => new THREE.BoxGeometry(0.1, 0.45, 1.4)), trim, s * 5.1, -0.22, 2);
+    mesh(wing, cached(geoCache, 'tankpylon', () => new THREE.BoxGeometry(0.14, 0.5, 1.8)), trim, s * 3.5, -0.26, 1.3);
     mesh(wing, cached(geoCache, 'nav', () => new THREE.SphereGeometry(0.11, 6, 4)),
       new THREE.MeshBasicMaterial({ color: s < 0 ? 0xff2a2a : 0x2aff5a }), s * 6.75, 0.14, 3.4);
 
@@ -255,39 +265,74 @@ export function makeJet(color, scale = 1, livery = 'enemy') {
 
   surfaces.brake = hinged(jet, plate([[-0.55, 0.6], [0.55, 0.6], [0.45, 2.8], [-0.45, 2.8]], 0.08), trim, [-0.55, 0.74, 0.6], [0.55, 0.74, 0.6]);
 
-  // Landing gear: legs fold forward, doors open while the wheels are out
+  // External tanks, shown only when fitted
+  const tanks = [[-3.5, -0.8], [3.5, -0.8], [0, -1.12]].map(([x, y]) => {
+    const t = makeTank();
+    t.position.set(x, y, 1.2);
+    t.visible = false;
+    jet.add(t);
+    return t;
+  });
+
+  // Landing gear, F/A-18 style: the nose leg swings forward, the main legs swing
+  // aft and inward while each wheel turns flat to fit beside the intake duct.
   const legs = [];
   const rim = metal(0xf2f4f7, { metalness: 0.1 }), chrome = metal(0xcfd6de, { metalness: 0.6, roughness: 0.25 });
-  for (const [x, z, pivotY, radius] of [[0, -5.4, -0.6, 0.48], [-2.45, 2, -0.15, 0.66], [2.45, 2, -0.15, 0.66]]) {
-    const leg = new THREE.Group(), length = FLIGHT.gearHeight + pivotY - radius;
-    leg.position.set(x, pivotY, z);
-    mesh(leg, new THREE.CylinderGeometry(0.17, 0.17, length * 0.6, 10), white, 0, -length * 0.3, 0);
-    mesh(leg, new THREE.CylinderGeometry(0.11, 0.11, length * 0.5, 10), chrome, 0, -length * 0.75, 0);
-    const brace = mesh(leg, new THREE.CylinderGeometry(0.06, 0.06, length * 0.7, 6), chrome, 0, -length * 0.33, 0.45);
-    brace.rotation.x = 0.55;
-    for (const off of x ? [0] : [-0.24, 0.24]) {
-      mesh(leg, new THREE.CylinderGeometry(radius, radius, x ? 0.46 : 0.26, 18).rotateZ(Math.PI / 2), tyre, off, -length, 0);
-      mesh(leg, new THREE.CylinderGeometry(radius * 0.5, radius * 0.5, x ? 0.5 : 0.3, 14).rotateZ(Math.PI / 2), rim, off, -length, 0);
+  const DOWN = new THREE.Vector3(0, -1, 0), AXLE = new THREE.Vector3(1, 0, 0), UP = new THREE.Vector3(0, 1, 0);
+  const rod = (parent, from, to, r, mat) => {
+    const d = to.clone().sub(from);
+    const m = mesh(parent, new THREE.CylinderGeometry(r, r, d.length(), 8), mat);
+    m.position.copy(from).addScaledVector(d, 0.5);
+    m.quaternion.setFromUnitVectors(UP, d.normalize());
+    return m;
+  };
+  const addLeg = (pivot, down, stowed, radius, width, offsets, flat) => {
+    const leg = new THREE.Group(), wheel = new THREE.Group();
+    leg.position.copy(pivot);
+    const end = down.clone().sub(pivot);
+    rod(leg, new THREE.Vector3(), end.clone().multiplyScalar(0.6), 0.16, white);
+    rod(leg, end.clone().multiplyScalar(0.5), end, 0.1, chrome);
+    rod(leg, new THREE.Vector3(0, 0, 0.8), end.clone().multiplyScalar(0.6), 0.06, chrome);
+    wheel.position.copy(end);
+    for (const off of offsets) {
+      mesh(wheel, new THREE.CylinderGeometry(radius, radius, width, 18).rotateZ(Math.PI / 2), tyre, off, 0, 0);
+      mesh(wheel, new THREE.CylinderGeometry(radius * 0.5, radius * 0.5, width + 0.04, 14).rotateZ(Math.PI / 2), rim, off, 0, 0);
     }
-    if (!x) mesh(leg, new THREE.SphereGeometry(0.17, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff6c8 }), 0, -length * 0.45, -0.22);
+    leg.add(wheel);
     jet.add(leg);
-    legs.push(leg);
-    const side = x < 0 ? -1 : 1, width = x ? 0.55 : 0.4;
-    const hingeX = x + side * width, dy = x ? -0.16 : -0.68;
-    const door = hinged(jet, plate([[x - width, z - 1.4], [x + width, z - 1.4], [x + width, z + 0.2], [x - width, z + 0.2]], 0.05), trim,
-      [hingeX, dy, z - 1.4], [hingeX, dy, z + 0.2]);
-    door.userData.panel.position.y += dy;
-    door.userData.open = side * 1.45;
-    surfaces.doors.push(door);
+    const swingUp = new THREE.Quaternion().setFromUnitVectors(end.clone().normalize(), stowed.clone().sub(pivot).normalize());
+    // Wheel twist that leaves the axle vertical once the leg is stowed.
+    const turn = flat ? swingUp.clone().invert().multiply(new THREE.Quaternion().setFromUnitVectors(AXLE, UP)) : new THREE.Quaternion();
+    legs.push({ leg, wheel, swingUp, turn });
+    return leg;
+  };
+  const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
+  const nose = addLeg(V3(0, -0.55, -5.2), V3(0, -(FLIGHT.gearHeight - 0.45), -5.4), V3(0, -0.15, -7.4), 0.45, 0.24, [-0.23, 0.23], false);
+  mesh(nose, new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff6c8 }), 0, -1.1, -0.32);
+  for (const side of [-1, 1]) {
+    addLeg(V3(side * 1.62, -0.55, 1.2), V3(side * 2.35, -(FLIGHT.gearHeight - 0.68), 2), V3(side * 1.15, -0.62, 3.3), 0.68, 0.42, [0], true);
+  }
+  // Doors: hinged along one edge, hanging down when open.
+  const door = (side, hingeX, innerX, y, z0, z1, stays) => {
+    const d = hinged(jet, plate([[hingeX, z0], [innerX, z0], [innerX, z1], [hingeX, z1]], 0.05), trim, [hingeX, y, z0], [hingeX, y, z1]);
+    d.userData.panel.position.y += y;
+    d.userData.open = side * 1.5;
+    d.userData.stays = stays;
+    surfaces.doors.push(d);
+  };
+  for (const side of [-1, 1]) {
+    door(side, side * 1.65, side * 0.55, -1.0, 2.4, 4.1, false); // main wheel well
+    door(side, side * 0.42, side * 0.02, -0.66, -7.6, -5.9, false); // forward nose doors
+    door(side, side * 0.42, side * 0.02, -0.68, -5.8, -4.8, true); // aft nose doors stay open
   }
 
-  Object.assign(jet.userData, { surfaces, legs, pose: { pitch: 0, roll: 0, flaps: 0, brake: 0 } });
+  Object.assign(jet.userData, { surfaces, legs, tanks, pose: { pitch: 0, roll: 0, flaps: 0, brake: 0 } });
   jet.scale.setScalar(scale);
   animateJet(jet, { gear: 0, throttle: 0.7 }, 1);
   return jet;
 }
 
-/** state: {pitch, roll (-1..1), flaps (0..1), brake, gear (0 up..1 down), throttle} */
+/** state: {pitch, roll (-1..1), flaps (0..1), brake, gear (0 up..1 down), throttle, tanks (0..2)} */
 export function animateJet(jet, state, dt) {
   const { surfaces: s, legs, pose } = jet.userData;
   const k = Math.min(1, dt * 7);
@@ -300,12 +345,20 @@ export function animateJet(jet, state, dt) {
   swing(s.brake, -pose.brake * 0.85);
 
   const gear = state.gear ?? 0;
-  for (const leg of legs) {
-    leg.rotation.x = (1 - gear) * 1.62;
-    leg.visible = gear > 0.04;
+  // Sequence: doors open, legs travel, then the large doors close again.
+  const travel = THREE.MathUtils.smoothstep(gear, 0.15, 0.85);
+  for (const { leg, wheel, swingUp, turn } of legs) {
+    leg.quaternion.identity().slerp(swingUp, 1 - travel);
+    wheel.quaternion.identity().slerp(turn, 1 - travel);
+    leg.visible = gear > 0.1;
   }
-  // Doors open first, then the legs travel.
-  for (const d of s.doors) swing(d, d.userData.open * Math.min(1, gear * 4));
+  for (const d of s.doors) {
+    const open = d.userData.stays ? Math.min(1, gear / 0.15) : Math.min(1, gear / 0.15, (1 - gear) / 0.15);
+    swing(d, d.userData.open * Math.max(0, open));
+  }
+
+  const fitted = state.tanks ?? 0;
+  jet.userData.tanks.forEach((t, i) => (t.visible = fitted > (i === 2 ? 1 : 0)));
 
   const power = state.throttle ?? 0, ab = power > 0.92;
   const flicker = 0.9 + Math.random() * 0.2;

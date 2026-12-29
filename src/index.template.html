@@ -51,6 +51,7 @@
   #controls button[data-action=flare] { right: 156px; bottom: 16px; }
   #controls button[data-action=weapon] { right: 68px; bottom: 108px; }
   #controls button[data-action=target] { right: 136px; bottom: 86px; }
+  #controls button#tankbtn { right: 224px; bottom: 16px; width: 50px; height: 50px; }
   #controls button[data-action=brake] { left: 160px; bottom: 14px; width: 50px; height: 50px; }
   #controls button.top { top: 8px; width: 48px; height: 48px; }
   #controls button[data-action=pause] { right: 8px; }
@@ -75,6 +76,7 @@
   <button data-action="weapon">WPN</button>
   <button data-action="target">TGT</button>
   <button data-action="brake">BRAKE</button>
+  <button id="tankbtn" data-action="tanks">TANKS</button>
   <button class="top" data-action="pause">II</button>
   <button class="top" data-action="view">VIEW</button>
   <button class="top" data-action="gear">GEAR</button>
@@ -91,7 +93,7 @@
     <label><input type="checkbox" id="invert"> Invert pitch (push up to climb)</label>
   </div>
   <small><b>Touch:</b> left stick flies (pull down to climb), right slider is throttle, top of the slider is afterburner. Turn your phone sideways.<br>
-  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, C view, G gear, B brake, L auto-land, P pause.</small>
+  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, R drop tanks, C view, G gear, B brake, L auto-land, P pause.</small>
 </section>
 <section id="briefing" class="screen" hidden>
   <h2 id="btitle"></h2>
@@ -112,6 +114,7 @@
 </section>
 <section id="pausemenu" class="screen" hidden>
   <h2>PAUSED</h2>
+  <small>Arrows fly &middot; W/S throttle &middot; Space fire &middot; Q weapon &middot; T target<br><b>X flares &middot; R drop tanks</b> &middot; G gear &middot; B brake &middot; C view</small>
   <div class="row"><button id="resume" class="primary">Resume</button><button id="restart">Restart</button><button id="quit">Menu</button></div>
 </section>
 <section id="result" class="screen" hidden>

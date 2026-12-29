@@ -23,11 +23,11 @@ export const ITEMS = [
   { id: 'repair', slot: 'defense', name: 'Damage control', price: 700, weight: 2, info: 'Slowly repairs hull up to 60%' },
   { id: 'shield', slot: 'defense', name: 'Plasma shield', price: 2500, weight: 5, info: '60-point shield that recharges' },
 
-  { id: 'tank', slot: 'support', name: 'Drop tank', price: 350, weight: 2.5, max: 2, info: '+30 fuel' },
+  { id: 'tank', slot: 'support', name: 'Drop tanks', price: 0, weight: 2.5, max: 2, info: '1: two wing tanks (+46 fuel). 2: adds a centreline tank (+69). Drag until you jettison them with R' },
   { id: 'pylons', slot: 'upgrade', name: 'Reinforced pylons', price: 1500, weight: 0, info: 'Permanent: carry 3 more weight' },
 ];
 export const item = (id) => ITEMS.find((i) => i.id === id);
-export const defaultLoadout = () => ({ gun: 'vulcan', items: { heat: 2, flares: 1 } });
+export const defaultLoadout = () => ({ gun: 'vulcan', items: { heat: 2, flares: 1, tank: 1 } });
 export const starterItems = () => ITEMS.filter((i) => i.price === 0).map((i) => i.id);
 
 export const capacity = (owned) => CAPACITY + (owned.includes('pylons') ? 3 : 0);
@@ -86,7 +86,9 @@ export function arm(loadout) {
     weapons, ammo,
     selected: weapons.length > 1 ? 1 : 0,
     flares: 30 * (loadout.items.flares ?? 0),
-    extraFuel: 30 * (loadout.items.tank ?? 0),
+    tanks: loadout.items.tank ?? 0,
+    // Two 480 gal wing tanks are about 46% of a Super Hornet's internal fuel.
+    extraFuel: [0, 46, 69][loadout.items.tank ?? 0],
     armor: has('armor'), ecm: has('ecm'), repair: has('repair'), shield: has('shield') ? 60 : 0,
     towed: has('towed') ? 2 : 0,
     load: loadWeight(loadout),

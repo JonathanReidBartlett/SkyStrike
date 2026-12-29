@@ -74,6 +74,7 @@ export function createAudio() {
       if (e.type === 'hit') burst(0.2, 700, 0.5);
       if (e.type === 'lock') tone(1400, 0.35);
       if (e.type === 'flare') burst(0.3, 3000, 0.15);
+      if (e.type === 'jettison') { burst(0.25, 500, 0.6); tone(160, 0.3, 'triangle', 0.25, 60); }
       if (e.type === 'touchdown') burst(0.4, 300, 0.5);
     },
     update(g, dt) {

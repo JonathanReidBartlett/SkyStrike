@@ -11,7 +11,7 @@ export function createPlane(fuel = 100) {
   return {
     pos: new THREE.Vector3(0, FLIGHT.gearHeight, RUNWAY.halfLen - 100),
     quat: new THREE.Quaternion(),
-    speed: 0, throttle: 0, fuel, hp: 100, perf: 1,
+    speed: 0, throttle: 0, fuel, hp: 100, perf: 1, tanks: 0, ext: 0,
     gear: true, gearPos: 1, stick: { pitch: 0, roll: 0, brake: false }, onGround: true, stalled: false, vspeed: 0,
   };
 }
@@ -38,9 +38,12 @@ export function stepPlane(p, input, dt, env = {}) {
   const ab = p.throttle > 0.92;
   p.stick = { pitch: input.pitch, roll: input.roll, brake: !!input.brake };
   p.gearPos = clamp(p.gearPos + (p.gear ? dt : -dt) / 2.2, 0, 1); // 2.2 s to travel
-  p.fuel = Math.max(0, p.fuel - dt * (ab ? 0.9 : 0.06 + p.throttle * 0.28));
-  const thrust = (ab ? FLIGHT.abThrust : (p.throttle / 0.92) * FLIGHT.milThrust) * p.perf;
-  const drag = FLIGHT.drag * p.speed * p.speed + (p.gear ? 0.0001 * p.speed * p.speed : 0) + (input.brake ? FLIGHT.airbrake : 0);
+  const burn = dt * (ab ? FLIGHT.abBurn : FLIGHT.idleBurn + p.throttle * FLIGHT.throttleBurn);
+  p.fuel = Math.max(0, p.fuel - burn);
+  p.ext = Math.max(0, p.ext - burn); // external tanks are drained first
+  const perf = p.perf * (1 - FLIGHT.tankPenalty * p.tanks);
+  const thrust = (ab ? FLIGHT.abThrust : (p.throttle / 0.92) * FLIGHT.milThrust) * perf;
+  const drag = FLIGHT.drag * (1 + FLIGHT.tankDrag * p.tanks) * p.speed * p.speed + (p.gear ? 0.0001 * p.speed * p.speed : 0) + (input.brake ? FLIGHT.airbrake : 0);
   const fwd = forwardOf(p.quat);
 
   if (p.onGround) {
@@ -68,7 +71,7 @@ export function stepPlane(p, input, dt, env = {}) {
   }
 
   p.speed = clamp(p.speed + (thrust - drag - G * 0.75 * fwd.y) * dt, 0, 420);
-  const authority = clamp((p.speed - 30) / 90, 0.15, 1) * p.perf;
+  const authority = clamp((p.speed - 30) / 90, 0.15, 1) * perf;
   p.quat.multiply(tq.setFromAxisAngle(X, input.pitch * FLIGHT.pitchRate * authority * dt));
   p.quat.multiply(tq.setFromAxisAngle(Z, -input.roll * FLIGHT.rollRate * authority * dt));
 

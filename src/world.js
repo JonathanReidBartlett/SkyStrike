@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { RUNWAY } from './config.js';
 import { heightAt, getTheme } from './terrain.js';
 import { forwardOf } from './flight.js';
-import { makeJet, animateJet } from './jet.js';
+import { makeJet, makeTank, animateJet } from './jet.js';
 
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 const glow = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, fog: false });
@@ -159,7 +159,7 @@ export function createWorld(canvas) {
   scene.add(player);
 
   // Pools keyed by the game objects they represent
-  const wreckMeshes = new Map(), enemyMeshes = new Map(), missileMeshes = new Map(), decoyMeshes = new Map();
+  const tankMeshes = new Map(), wreckMeshes = new Map(), enemyMeshes = new Map(), missileMeshes = new Map(), decoyMeshes = new Map();
   const tracerGeo = new THREE.BoxGeometry(0.5, 0.5, 16);
   const tracers = Array.from({ length: 160 }, () => { const m = new THREE.Mesh(tracerGeo, glow(0xffe066)); m.visible = false; scene.add(m); return m; });
   const missileGeo = new THREE.CylinderGeometry(0.45, 0.45, 5, 6).rotateX(Math.PI / 2);
@@ -220,7 +220,7 @@ export function createWorld(canvas) {
     player.quaternion.copy(p.quat);
     player.visible = view !== 0 && game.phase !== 'failed';
     animateJet(player, {
-      pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos,
+      pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos, tanks: p.tanks,
       flaps: p.gearPos > 0.5 && p.speed < 160 ? 1 : p.speed < 95 ? 0.6 : 0,
     }, dt);
     gates.visible = game.phase === 'return' && !p.onGround;
@@ -242,6 +242,11 @@ export function createWorld(canvas) {
       m.rotation.set(w.spin.x * w.age, w.spin.y * w.age, w.spin.z * w.age);
       if (Math.random() < 0.8) puffAt(w.pos, 0x262626, 5 * w.def.size, 2.6, new THREE.Vector3(0, 6, 0), 7);
       if (Math.random() < 0.6) puffAt(w.pos, 0xff7a18, 3.5 * w.def.size, 0.35, new THREE.Vector3(), 4);
+    });
+    sync(tankMeshes, game.dropped, () => makeTank(), (t, m) => {
+      m.position.copy(t.pos);
+      m.quaternion.copy(t.quat);
+      m.rotateX(-t.age * 2.5); // tumble away
     });
     sync(missileMeshes, game.missiles, (mi) => new THREE.Mesh(missileGeo, glow(mi.hostile ? 0xff5533 : 0xf4f4f4)), (mi, m) => {
       m.position.copy(mi.pos);
