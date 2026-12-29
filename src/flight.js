@@ -11,7 +11,7 @@ export function createPlane(fuel = 100) {
   return {
     pos: new THREE.Vector3(0, FLIGHT.gearHeight, RUNWAY.halfLen - 100),
     quat: new THREE.Quaternion(),
-    speed: 0, throttle: 0, fuel, hp: 100,
+    speed: 0, throttle: 0, fuel, hp: 100, perf: 1,
     gear: true, gearPos: 1, stick: { pitch: 0, roll: 0, brake: false }, onGround: true, stalled: false, vspeed: 0,
   };
 }
@@ -39,13 +39,13 @@ export function stepPlane(p, input, dt, env = {}) {
   p.stick = { pitch: input.pitch, roll: input.roll, brake: !!input.brake };
   p.gearPos = clamp(p.gearPos + (p.gear ? dt : -dt) / 2.2, 0, 1); // 2.2 s to travel
   p.fuel = Math.max(0, p.fuel - dt * (ab ? 0.9 : 0.06 + p.throttle * 0.28));
-  const thrust = ab ? FLIGHT.abThrust : (p.throttle / 0.92) * FLIGHT.milThrust;
-  const drag = FLIGHT.drag * p.speed * p.speed + (p.gear ? 0.0001 * p.speed * p.speed : 0) + (input.brake ? 7 : 0);
+  const thrust = (ab ? FLIGHT.abThrust : (p.throttle / 0.92) * FLIGHT.milThrust) * p.perf;
+  const drag = FLIGHT.drag * p.speed * p.speed + (p.gear ? 0.0001 * p.speed * p.speed : 0) + (input.brake ? FLIGHT.airbrake : 0);
   const fwd = forwardOf(p.quat);
 
   if (p.onGround) {
     const rolling = p.speed > 0.1 ? 1.2 : 0;
-    p.speed = Math.max(0, p.speed + (thrust - drag - rolling - (input.brake ? 9 : 0)) * dt);
+    p.speed = Math.max(0, p.speed + (thrust * 0.6 - drag - rolling - (input.brake ? FLIGHT.wheelBrake : 0)) * dt);
     const steer = -input.roll * 0.45 * clamp(p.speed / 25, 0, 1) * clamp(60 / Math.max(p.speed, 60), 0, 1);
     p.quat.premultiply(tq.setFromAxisAngle(Y, steer * dt));
     const { heading, pitch } = attitude(p);
@@ -68,7 +68,7 @@ export function stepPlane(p, input, dt, env = {}) {
   }
 
   p.speed = clamp(p.speed + (thrust - drag - G * 0.75 * fwd.y) * dt, 0, 420);
-  const authority = clamp((p.speed - 30) / 90, 0.15, 1);
+  const authority = clamp((p.speed - 30) / 90, 0.15, 1) * p.perf;
   p.quat.multiply(tq.setFromAxisAngle(X, input.pitch * FLIGHT.pitchRate * authority * dt));
   p.quat.multiply(tq.setFromAxisAngle(Z, -input.roll * FLIGHT.rollRate * authority * dt));
 

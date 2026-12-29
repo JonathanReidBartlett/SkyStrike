@@ -67,6 +67,8 @@ export function createAudio() {
     start,
     event(e) {
       if (e.type === 'gun') burst(0.07, 1800, 0.18);
+      if (e.type === 'rail') { tone(1800, 0.3, 'sawtooth', 0.15, 120); burst(0.4, 2500, 0.3); }
+      if (e.type === 'shield') tone(500, 0.15, 'sine', 0.15, 900);
       if (e.type === 'missile') burst(0.8, 900, e.hostile ? 0.15 : 0.35);
       if (e.type === 'explosion') burst(e.big ? 1.8 : 0.9, 420, e.big ? 0.8 : 0.45);
       if (e.type === 'hit') burst(0.2, 700, 0.5);

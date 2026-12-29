@@ -14,7 +14,7 @@ function run(g, control, seconds, until) {
   }
   return false;
 }
-const takeoff = (g) => ({ pitch: g.plane.speed > 85 ? 0.6 : 0, roll: 0, throttle: 1 });
+const takeoff = (g) => ({ pitch: g.plane.speed > 95 ? 0.6 : 0, roll: 0, throttle: 1 });
 const climb = (g) => (g.plane.onGround ? takeoff(g) : steer(g.plane, 0, 0.2, 0.9));
 
 test('round 1 can be flown from takeoff to landing', () => {
@@ -71,7 +71,7 @@ test('a destroyed enemy falls as wreckage, then hits the ground', () => {
   run(g, climb, 60, () => g.enemies.length > 0);
   const e = g.enemies[0];
   e.hp = 1;
-  g.shots.push({ pos: e.pos.clone(), vel: e.dir.clone().multiplyScalar(e.def.speed), life: 1, hostile: false, damage: 50 });
+  g.shots.push({ pos: e.pos.clone(), vel: e.dir.clone().multiplyScalar(e.def.speed), life: 1, hostile: false, damage: 50, radius: 14 });
   stepGame(g, climb(g), DT);
   assert.strictEqual(g.enemies.length, 0);
   assert.strictEqual(g.wrecks.length, 1);

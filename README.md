@@ -33,9 +33,15 @@ npm run build     # writes docs/index.html
 
 Round ladder, weapons, enemies and weather are all tuned in `src/config.js`.
 
+## Coins, store and loadout
+
+Win a round to earn coins for speed (flight time under target), fuel, ammo and hull. Replays pay half.
+The Store unlocks guns, missiles, defenses and upgrades. Each sortie you fit them within a weight limit;
+a heavier jet accelerates and turns up to 12% worse. Items and prices are in `src/arsenal.js`.
+
 ## Ideas for next versions
 
-- Hangar: spend score on jets and upgrades
+- More jets to buy and paint schemes
 - Tilt-to-fly option
 - Carrier takeoff and landing rounds
 - Mid-air refueling

@@ -2,19 +2,24 @@
 import { createGame, stepGame, dropFlares, currentWeapon } from '../src/game.js';
 import { autoland, steer } from '../src/autopilot.js';
 import { forwardOf } from '../src/flight.js';
+import { defaultLoadout } from '../src/arsenal.js';
+import { heightAt } from '../src/terrain.js';
 import { CAMPAIGN_LENGTH } from '../src/config.js';
 
+const UPGRADED = { gun: 'vulcan', items: { heat: 2, longbow: 1, towed: 1, flares: 1 } };
+// `npm run balance -- 30 upgraded` flies a jet with store purchases.
+const LOADOUT = process.argv[3] === 'upgraded' ? UPGRADED : defaultLoadout();
 const DT = 1 / 60, N = Number(process.argv[2] ?? 30);
 for (let n = 1; n <= CAMPAIGN_LENGTH; n++) {
   let won = 0, cleared = 0, time = 0; const why = {};
   for (let i = 0; i < N; i++) {
-    const g = createGame(n), land = {};
+    const g = createGame(n, LOADOUT), land = {};
     let extend = 0;
     let t = 0, reached = false;
     for (; t < 600 && g.phase !== 'won' && g.phase !== 'failed'; t += DT) {
       const p = g.plane, e = g.target;
       let cmd;
-      if (p.onGround && g.phase !== 'return') cmd = { pitch: p.speed > 85 ? 0.6 : 0, roll: 0, throttle: 1 };
+      if (p.onGround && g.phase !== 'return') cmd = { pitch: p.speed > 95 ? 0.6 : 0, roll: 0, throttle: 1 };
       else if (g.phase === 'return') { reached = true; cmd = autoland(p, land); }
       else if (!e || p.pos.y < 450) cmd = steer(p, 0, 0.22, 0.9);
       else {
@@ -25,9 +30,10 @@ for (let n = 1; n <= CAMPAIGN_LENGTH; n++) {
         cmd = steer(p, extend > 0 ? Math.atan2(-to.x, to.z) : Math.atan2(to.x, -to.z), Math.max(-0.5, Math.min(0.7, Math.asin(to.y / d))), d > 900 ? 0.9 : 0.55);
         // Use missiles while they last, then switch to guns.
         const k = currentWeapon(g);
-        if (k !== 'cannon' && k !== 'laser' && g.ammo[k] === 0) g.weapon = (g.weapon + 1) % g.weapons.length;
+        if (k !== 'cannon' && k !== 'laser' && g.ammo[k] === 0) g.weapon = Math.max(0, g.weapons.findIndex((w) => g.ammo[w] > 0 && w !== 'cannon'));
         cmd.fire = d < 1500; cmd.firePressed = g.locked;
       }
+      if (!p.onGround && g.phase !== 'return' && p.pos.y < heightAt(p.pos.x, p.pos.z) + 500 && cmd.pitch < 0.2) cmd = { ...cmd, ...steer(p, Math.atan2(forwardOf(p.quat).x, -forwardOf(p.quat).z), 0.35, 1) };
       if (g.missiles.some((m) => m.hostile && !m.decoy && m.pos.distanceTo(p.pos) < 900)) dropFlares(g);
       stepGame(g, cmd, DT); g.events.length = 0;
     }

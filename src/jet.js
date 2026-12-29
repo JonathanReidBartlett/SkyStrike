@@ -1,6 +1,7 @@
 // Procedural twin-engine fighter with moving control surfaces and retracting gear.
 // Local axes: nose is -Z, right wing is +X, up is +Y.
 import * as THREE from 'three';
+import { FLIGHT } from './config.js';
 
 const geoCache = new Map(), matCache = new Map();
 const cached = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
@@ -10,23 +11,29 @@ const metal = (color, extra = {}) => cached(matCache, color + JSON.stringify(ext
 /** Smooth skin through cross sections [z, halfWidth, halfHeight, y, squareness]. */
 function loft(key, sections, segments = 20) {
   return cached(geoCache, key, () => {
-    const pos = [], idx = [];
+    const pos = [], idx = [], uv = [];
+    const z0 = sections[0][0], span = sections.at(-1)[0] - z0, ring = segments + 1;
     for (const [z, w, h, y = 0, e = 2] of sections) {
-      for (let i = 0; i < segments; i++) {
+      for (let i = 0; i <= segments; i++) {
+        uv.push(i / segments, (z - z0) / span);
         const a = (i / segments) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
         pos.push(w * Math.sign(c) * Math.abs(c) ** (2 / e), y + h * Math.sign(s) * Math.abs(s) ** (2 / e), z);
       }
     }
     for (let j = 0; j < sections.length - 1; j++) {
       for (let i = 0; i < segments; i++) {
-        const a = j * segments + i, b = j * segments + ((i + 1) % segments), c = a + segments, d = b + segments;
+        const a = j * ring + i, b = a + 1, c = a + ring, d = b + ring;
         idx.push(a, b, c, b, d, c);
       }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     g.computeVertexNormals();
+    // Match the normals across the seam so it doesn't show as a crease.
+    const n = g.attributes.normal;
+    for (let j = 0; j < sections.length; j++) n.setXYZ(j * ring + segments, n.getX(j * ring), n.getY(j * ring), n.getZ(j * ring));
     return g;
   });
 }
@@ -62,9 +69,85 @@ function hinged(parent, geo, mat, a, b) {
 }
 const swing = (pivot, angle) => pivot.quaternion.setFromAxisAngle(pivot.userData.axis, angle);
 
-export function makeJet(color, scale = 1) {
+// ---- Paint and markings, drawn on canvases so there are no image files ----
+const texCache = new Map();
+function canvasTexture(key, w, h, draw) {
+  return cached(texCache, key, () => {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    return t;
+  });
+}
+const css = (n) => `#${n.toString(16).padStart(6, '0')}`;
+
+/** Two-tone camouflage with panel lines, wrapped around a lofted part. */
+const paint = (color) => cached(matCache, `paint${color}`, () => {
+  const map = canvasTexture(`skin${color}`, 512, 1024, (c, w, h) => {
+    c.fillStyle = css(color);
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = 'rgba(30,40,55,.28)'; // darker upper surface patches
+    for (const [x, y, rx, ry] of [[128, 260, 100, 120], [100, 640, 130, 90], [180, 880, 90, 110]]) {
+      c.beginPath(); c.ellipse(x, y, rx, ry, 0.5, 0, 7); c.fill();
+    }
+    c.strokeStyle = 'rgba(15,20,28,.55)';
+    c.lineWidth = 2;
+    for (let y = 70; y < h; y += 83) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
+    for (let x = 32; x < w; x += 64) { c.beginPath(); c.moveTo(x, 70); c.lineTo(x, h - 60); c.stroke(); }
+    c.fillStyle = 'rgba(15,20,28,.5)';
+    for (let y = 78; y < h; y += 83) for (let x = 8; x < w; x += 16) c.fillRect(x, y, 2, 2);
+    for (let i = 0; i < 26; i++) c.strokeRect((i * 97) % 470, (i * 211) % 960, 26, 18); // access hatches
+  });
+  return new THREE.MeshStandardMaterial({ map, roughness: 0.5, metalness: 0.28, side: THREE.DoubleSide });
+});
+
+function decal(parent, key, draw, w, h, x, y, z, rx = 0, ry = 0, px = 256, py = 256) {
+  const mat = cached(matCache, `decal${key}`, () => new THREE.MeshStandardMaterial({
+    map: canvasTexture(key, px, py, draw), transparent: true, depthWrite: false, roughness: 0.6,
+    polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+  }));
+  const m = mesh(parent, cached(geoCache, `d${w}x${h}`, () => new THREE.PlaneGeometry(w, h)), mat, x, y, z);
+  m.rotation.set(rx, ry, 0);
+  return m;
+}
+const words = (text, fill, size) => (c, w, h) => {
+  c.font = `900 ${size}px Arial, sans-serif`;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillStyle = fill;
+  c.fillText(text, w / 2, h / 2, w * 0.96);
+};
+const insignia = (ring, core) => (c) => {
+  c.lineWidth = 22;
+  c.strokeStyle = ring;
+  c.beginPath(); c.arc(128, 128, 108, 0, 7); c.stroke();
+  c.fillStyle = core;
+  c.beginPath(); // lightning bolt
+  for (const [i, [x, y]] of [[150, 36], [76, 142], [124, 142], [100, 222], [186, 104], [134, 104]].entries()) c[i ? 'lineTo' : 'moveTo'](x, y);
+  c.fill();
+};
+function drawTail(c) {
+  c.fillStyle = '#d63b2f'; c.fillRect(0, 4, 256, 28);
+  c.fillStyle = '#e8c65a'; c.fillRect(0, 36, 256, 10);
+  c.save(); c.translate(64, 50); c.scale(0.5, 0.5); insignia('#1c2430', '#e8c65a')(c); c.restore();
+  c.font = '900 66px Arial, sans-serif';
+  c.textAlign = 'center';
+  c.fillStyle = '#141a24';
+  c.fillText('SS 01', 128, 240);
+}
+const warning = (c) => {
+  c.fillStyle = '#d9342b';
+  c.beginPath(); c.moveTo(20, 20); c.lineTo(20, 236); c.lineTo(236, 128); c.fill();
+  c.fillStyle = '#fff'; c.font = '900 40px Arial'; c.fillText('DANGER', 28, 142);
+};
+
+export function makeJet(color, scale = 1, livery = 'enemy') {
   const jet = new THREE.Group();
-  const skin = metal(color);
+  const own = livery === 'player';
+  const skin = own ? paint(color) : metal(color);
   const trim = metal(new THREE.Color(color).multiplyScalar(0.78).getHex());
   const dark = metal(0x14171b), steel = metal(0x6a6560, { metalness: 0.75, roughness: 0.38 });
   const white = metal(0xd9dde2), tyre = metal(0x0c0c0c, { roughness: 0.9, metalness: 0 });
@@ -80,7 +163,7 @@ export function makeJet(color, scale = 1) {
   mesh(jet, cached(geoCache, 'helmet', () => new THREE.SphereGeometry(0.24, 10, 8)), white, 0, 0.95, -4.1);
   mesh(jet, cached(geoCache, 'pitot', () => new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6).rotateX(Math.PI / 2)), steel, 0, -0.05, -10.9);
 
-  const surfaces = { flaps: [], ailerons: [], stabs: [], rudders: [], doors: [], flames: [], glows: [] };
+  const surfaces = { flaps: [], ailerons: [], stabs: [], rudders: [], doors: [], flames: [], glows: [], petals: [] };
   for (const s of [-1, 1]) {
     const m = (pts) => pts.map(([x, z]) => [s * x, z]);
     // Engine: intake duct, mouth, metal nozzle, hot core and afterburner flame
@@ -89,8 +172,19 @@ export function makeJet(color, scale = 1) {
     ]), skin, s * 1.02, -0.28, 0);
     mesh(jet, cached(geoCache, 'mouth', () => new THREE.PlaneGeometry(0.95, 0.95)), dark, s * 1.02, -0.28, -2.72);
     mesh(jet, cached(geoCache, 'lip', () => new THREE.TorusGeometry(0.66, 0.07, 6, 4).rotateZ(Math.PI / 4).scale(1.05, 1.05, 1)), trim, s * 1.02, -0.28, -2.7);
-    mesh(jet, cached(geoCache, 'nozzle', () => new THREE.CylinderGeometry(0.46, 0.64, 1.3, 16, 1, true).rotateX(Math.PI / 2)), steel, s * 1.02, -0.28, 7.4);
-    mesh(jet, cached(geoCache, 'ring', () => new THREE.TorusGeometry(0.47, 0.05, 6, 20)), dark, s * 1.02, -0.28, 8.05);
+    const petalGeo = cached(geoCache, 'petal', () => {
+      const g = new THREE.BoxGeometry(0.27, 0.05, 1.35, 1, 1, 1).translate(0, 0, 0.675);
+      const at = g.attributes.position;
+      for (let i = 0; i < at.count; i++) if (at.getZ(i) > 0.6) at.setX(i, at.getX(i) * 0.7);
+      return g;
+    });
+    for (let i = 0; i < 14; i++) {
+      const spoke = new THREE.Group();
+      spoke.position.set(s * 1.02, -0.28, 6.75);
+      spoke.rotation.z = (i / 14) * Math.PI * 2;
+      surfaces.petals.push(mesh(spoke, petalGeo, i % 2 ? steel : dark, 0, 0.62, 0));
+      jet.add(spoke);
+    }
     const glow = mesh(jet, cached(geoCache, 'core', () => new THREE.CircleGeometry(0.44, 16)),
       new THREE.MeshBasicMaterial({ color: 0x331006, side: THREE.DoubleSide }), s * 1.02, -0.28, 7.75);
     surfaces.glows.push(glow);
@@ -136,30 +230,54 @@ export function makeJet(color, scale = 1) {
     tail.rotation.z = -s * 0.34;
     jet.add(tail);
     mesh(tail, fin([[2.6, 0], [5.6, 3.1], [6.2, 3.1], [5.55, 0]]), skin);
+    if (own) decal(tail, 'tail', drawTail, 1.35, 1.35, s * 0.075, 1.65, 5.1, 0, s * Math.PI / 2);
     surfaces.rudders.push(hinged(tail, fin([[5.6, 0.2], [6.24, 3.1], [7.0, 3.1], [6.75, 0.2]], 0.09), trim,
       [0, 0.2, 5.6], [0, 3.1, 6.24]));
+  }
+
+  // Markings
+  const Q = Math.PI / 2;
+  if (own) {
+    for (const s of [-1, 1]) {
+      decal(jet, 'name', words('SKY STRIKE', '#161d29', 74), 3.4, 0.55, s * 1.775, -0.22, 1.9, 0, s * Q, 768, 128);
+      decal(jet, 'nose', words('101', '#141a24', 100), 0.95, 0.48, s * 0.775, 0.07, -5.4, 0, s * Q, 256, 128);
+      decal(jet, `warn${s}`, warning, 0.6, 0.6, s * 1.7, -0.28, -1.5, 0, s * Q);
+      decal(jet, 'rescue', words('\u25C0 RESCUE', '#f0c23c', 54), 1.2, 0.26, s * 1.14, 0.28, -2.9, 0, s * (Q - 0.1), 384, 80);
+      decal(jet, 'strip', (c) => { c.fillStyle = '#d8f26a'; c.fillRect(0, 90, 256, 76); }, 1.3, 0.2, s * 0.62, -0.05, -6.8, 0, s * (Q - 0.13));
+    }
+    decal(jet, 'insigniaL', insignia('#1b2330', '#1b2330'), 1.9, 1.9, -4.3, 0.125, 1.5, -Q);
+    decal(jet, 'code', words('SKY STRIKE', '#111722', 80), 3.0, 0.6, 3.5, 0.125, 1.95, -Q, 0, 640, 128);
+    decal(jet, 'insigniaR', insignia('#1b2330', '#e8c65a'), 0.9, 0.9, 2.9, 0.125, 0.8, -Q);
+    decal(jet, 'glare', (c) => { c.fillStyle = '#20252d'; c.beginPath(); c.moveTo(128, 0); c.lineTo(200, 256); c.lineTo(56, 256); c.fill(); }, 0.8, 2.4, 0, 0.7, -7.3, -Q + 0.14);
+  } else {
+    for (const s of [-1, 1]) decal(jet, 'enemy', insignia('#e03a2e', '#e03a2e'), 1.9, 1.9, s * 4.3, 0.125, 1.5, -Q);
   }
 
   surfaces.brake = hinged(jet, plate([[-0.55, 0.6], [0.55, 0.6], [0.45, 2.8], [-0.45, 2.8]], 0.08), trim, [-0.55, 0.74, 0.6], [0.55, 0.74, 0.6]);
 
   // Landing gear: legs fold forward, doors open while the wheels are out
   const legs = [];
-  const strut = cached(geoCache, 'strut', () => new THREE.CylinderGeometry(0.11, 0.11, 1.45, 8).translate(0, -0.72, 0));
-  const wheel = cached(geoCache, 'wheel', () => new THREE.CylinderGeometry(0.45, 0.45, 0.3, 14).rotateZ(Math.PI / 2));
-  const hub = cached(geoCache, 'hub', () => new THREE.CylinderGeometry(0.18, 0.18, 0.34, 10).rotateZ(Math.PI / 2));
-  for (const [x, z] of [[0, -5.2], [-1.35, 2], [1.35, 2]]) {
-    const leg = new THREE.Group();
-    leg.position.set(x, -0.7, z);
-    mesh(leg, strut, white);
-    mesh(leg, wheel, tyre, 0, -1.45, 0);
-    mesh(leg, hub, white, 0, -1.45, 0);
+  const rim = metal(0xf2f4f7, { metalness: 0.1 }), chrome = metal(0xcfd6de, { metalness: 0.6, roughness: 0.25 });
+  for (const [x, z, pivotY, radius] of [[0, -5.4, -0.6, 0.48], [-2.45, 2, -0.15, 0.66], [2.45, 2, -0.15, 0.66]]) {
+    const leg = new THREE.Group(), length = FLIGHT.gearHeight + pivotY - radius;
+    leg.position.set(x, pivotY, z);
+    mesh(leg, new THREE.CylinderGeometry(0.17, 0.17, length * 0.6, 10), white, 0, -length * 0.3, 0);
+    mesh(leg, new THREE.CylinderGeometry(0.11, 0.11, length * 0.5, 10), chrome, 0, -length * 0.75, 0);
+    const brace = mesh(leg, new THREE.CylinderGeometry(0.06, 0.06, length * 0.7, 6), chrome, 0, -length * 0.33, 0.45);
+    brace.rotation.x = 0.55;
+    for (const off of x ? [0] : [-0.24, 0.24]) {
+      mesh(leg, new THREE.CylinderGeometry(radius, radius, x ? 0.46 : 0.26, 18).rotateZ(Math.PI / 2), tyre, off, -length, 0);
+      mesh(leg, new THREE.CylinderGeometry(radius * 0.5, radius * 0.5, x ? 0.5 : 0.3, 14).rotateZ(Math.PI / 2), rim, off, -length, 0);
+    }
+    if (!x) mesh(leg, new THREE.SphereGeometry(0.17, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff6c8 }), 0, -length * 0.45, -0.22);
     jet.add(leg);
     legs.push(leg);
-    const side = x < 0 ? -1 : 1, dx = x + side * 0.45, dy = x ? -0.93 : -0.66;
-    const door = hinged(jet, plate([[x - 0.45, z - 1.3], [x + 0.45, z - 1.3], [x + 0.45, z + 0.3], [x - 0.45, z + 0.3]], 0.05), trim,
-      [dx, dy, z - 1.3], [dx, dy, z + 0.3]);
+    const side = x < 0 ? -1 : 1, width = x ? 0.55 : 0.4;
+    const hingeX = x + side * width, dy = x ? -0.16 : -0.68;
+    const door = hinged(jet, plate([[x - width, z - 1.4], [x + width, z - 1.4], [x + width, z + 0.2], [x - width, z + 0.2]], 0.05), trim,
+      [hingeX, dy, z - 1.4], [hingeX, dy, z + 0.2]);
     door.userData.panel.position.y += dy;
-    door.userData.open = -side * 1.45;
+    door.userData.open = side * 1.45;
     surfaces.doors.push(door);
   }
 
@@ -195,5 +313,11 @@ export function animateJet(jet, state, dt) {
     f.visible = power > 0.3;
     f.scale.set(ab ? 1.1 : 0.75, ab ? 1.1 : 0.75, (ab ? 1.15 : power * 0.3) * flicker);
   }
+  // Petals: relaxed at idle, squeeze shut at military power, flare wide in afterburner.
+  const target = ab ? -0.12 : 0.04 + Math.min(1, power / 0.92) * 0.17;
+  pose.nozzle = (pose.nozzle ?? target) + (target - (pose.nozzle ?? target)) * Math.min(1, dt * 4);
+  for (const petal of s.petals) petal.rotation.x = pose.nozzle;
+  const mouth = (0.62 - 1.35 * Math.sin(pose.nozzle)) / 0.62;
+  for (const g of s.glows) g.scale.setScalar(mouth);
   for (const g of s.glows) g.material.color.setRGB(0.08 + power * 0.95, 0.03 + power * power * 0.45, 0.02 + (ab ? 0.2 : 0));
 }

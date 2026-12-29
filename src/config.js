@@ -2,25 +2,29 @@
 export const G = 9.81;
 export const RUNWAY = { halfLen: 1500, halfWidth: 45 };
 export const FLIGHT = {
-  gearHeight: 2.6, rotateSpeed: 75, stallSpeed: 68,
-  milThrust: 22, abThrust: 34, drag: 0.00029,
+  gearHeight: 3.3, rotateSpeed: 92, stallSpeed: 74, // 179 kt and 144 kt
+  milThrust: 22, abThrust: 34, drag: 0.00029, airbrake: 3, wheelBrake: 2.5,
   pitchRate: 0.85, rollRate: 2.4,
 };
 
 export const WEAPONS = {
-  cannon:  { name: 'CANNON',     unlock: 2, ammo: 600, rate: 0.06, speed: 1100, range: 1800, damage: 7 },
-  heat:    { name: 'HEATSEEKER', unlock: 3, ammo: 4, speed: 520, turn: 1.7, range: 4000, cone: 28, lock: 1.0, damage: 110, life: 11, decoy: 'flare' },
-  radar:   { name: 'LONGBOW',    unlock: 5, ammo: 3, speed: 680, turn: 1.3, range: 9000, cone: 18, lock: 2.0, damage: 150, life: 16, decoy: 'flare' },
-  laser:   { name: 'LANCE LASER',unlock: 7, ammo: Infinity, range: 2200, cone: 4, dps: 85, heatRate: 0.34, coolRate: 0.22 },
-  swarm:   { name: 'SWARM PODS', unlock: 8, ammo: 3, speed: 430, turn: 2.6, range: 3500, cone: 35, lock: 0.8, damage: 45, life: 8, count: 6, decoy: 'flare' },
+  cannon: { name: 'VULCAN', kind: 'gun', ammo: 600, rate: 0.06, speed: 1100, range: 1800, damage: 6, hitRadius: 13, sound: 'gun' },
+  hammer: { name: 'HAMMER 30', kind: 'gun', ammo: 260, rate: 0.11, speed: 1000, range: 2000, damage: 17, hitRadius: 15, sound: 'gun' },
+  rail:   { name: 'RAILGUN', kind: 'gun', ammo: 24, rate: 1.1, speed: 4200, range: 3500, damage: 110, hitRadius: 14, sound: 'rail' },
+  heat:   { name: 'HEATSEEKER', kind: 'missile', ammo: 2, speed: 520, turn: 1.7, range: 4000, cone: 26, lock: 1.1, damage: 110, life: 11 },
+  viper:  { name: 'VIPER', kind: 'missile', ammo: 2, speed: 480, turn: 3.4, range: 2200, cone: 45, lock: 0.6, damage: 100, life: 7, flareproof: true },
+  radar:  { name: 'LONGBOW', kind: 'missile', ammo: 2, speed: 700, turn: 1.3, range: 9000, cone: 18, lock: 2.0, damage: 190, life: 16 },
+  swarm:  { name: 'SWARM', kind: 'missile', ammo: 2, speed: 430, turn: 2.6, range: 3500, cone: 35, lock: 0.8, damage: 45, life: 8, count: 6 },
+  laser:  { name: 'LANCE LASER', kind: 'beam', ammo: Infinity, range: 2200, cone: 4, dps: 90, heatRate: 0.34, coolRate: 0.22 },
 };
 
+// flares = chance an enemy decoys one of your missiles.
 export const ENEMIES = {
-  drone:   { name: 'DRONE',   hp: 40,  speed: 130, turn: 0.22, gun: false, missiles: 0, score: 100, size: 0.7, color: 0x8a8f96 },
-  fighter: { name: 'BANDIT',  hp: 100, speed: 200, turn: 0.45, gun: true,  missiles: 0, score: 250, size: 1.0, color: 0x6d3b34 },
-  striker: { name: 'STRIKER', hp: 120, speed: 220, turn: 0.55, gun: true,  missiles: 2, score: 400, size: 1.05, color: 0x4a4f2c },
-  ace:     { name: 'ACE',     hp: 180, speed: 250, turn: 0.80, gun: true,  missiles: 3, score: 800, size: 1.05, color: 0x151515, flares: 0.5 },
-  boss:    { name: 'WARLORD', hp: 900, speed: 170, turn: 0.28, gun: true,  missiles: 8, score: 3000, size: 2.8, color: 0x3a1b4d, flares: 0.35 },
+  drone:   { name: 'DRONE',   hp: 70,   speed: 135, turn: 0.28, gun: true, gunDamage: 0.7, missiles: 0, score: 100,  size: 0.7,  color: 0x8a8f96 },
+  fighter: { name: 'BANDIT',  hp: 130,  speed: 205, turn: 0.48, gun: true, gunDamage: 0.9, missiles: 1, score: 250,  size: 1.0,  color: 0x6d3b34, flares: 0.2 },
+  striker: { name: 'STRIKER', hp: 165,  speed: 225, turn: 0.57, gun: true, gunDamage: 1.1, missiles: 2, score: 400,  size: 1.05, color: 0x4a4f2c, flares: 0.3 },
+  ace:     { name: 'ACE',     hp: 230,  speed: 255, turn: 0.82, gun: true, gunDamage: 1.3, missiles: 3, score: 800,  size: 1.05, color: 0x151515, flares: 0.5 },
+  boss:    { name: 'WARLORD', hp: 1100, speed: 175, turn: 0.32, gun: true, gunDamage: 1.4, missiles: 8, score: 3000, size: 2.8,  color: 0x3a1b4d, flares: 0.35 },
 };
 
 export const WEATHER = {
@@ -33,18 +37,18 @@ export const WEATHER = {
   storm:    { label: 'Thunderstorm', sky: 0x343a46, fog: 6000,  turb: 0.75, wind: 15, light: 0.45, rain: true, clouds: 120 },
 };
 
-const R = (name, brief, o) => ({ name, brief, enemies: [], fuel: 100, weather: 'clear', ...o });
+const R = (name, brief, o) => ({ name, brief, enemies: [], fuel: 100, weather: 'clear', theme: 'valley', ...o });
 const ROUNDS = [
   R('First Solo', 'Take off, climb to 800 m, stay airborne for 30 seconds, then land.', { goal: { alt: 800, time: 30 } }),
-  R('Target Practice', 'One unarmed drone. Shoot it down with the cannon and bring the jet home.', { enemies: ['drone'] }),
-  R('First Contact', 'A hostile fighter with guns. Heatseekers are now loaded.', { enemies: ['fighter'] }),
-  R('Crosswind', 'Two hostiles, one carrying missiles. Watch the warning and drop flares.', { enemies: ['fighter', 'striker'], weather: 'breezy' }),
-  R('Into the Murk', 'Three bandits in haze. Trust the radar. Longbow missiles unlocked.', { enemies: ['fighter', 'fighter', 'striker'], weather: 'fog', fuel: 90 }),
-  R('Last Light', 'Dusk intercept against a strike flight.', { enemies: ['fighter', 'striker', 'striker'], weather: 'dusk', fuel: 80 }),
-  R('Night Watch', 'Night fight with less fuel. Lance laser unlocked.', { enemies: ['fighter', 'striker', 'striker', 'drone'], weather: 'night', fuel: 75 }),
-  R('Ace in the Rain', 'An ace leads this flight. Swarm pods unlocked.', { enemies: ['striker', 'fighter', 'ace', 'fighter'], weather: 'rain', fuel: 70 }),
-  R('Thunderhead', 'Heavy turbulence, two aces, limited fuel.', { enemies: ['striker', 'ace', 'striker', 'ace', 'fighter'], weather: 'storm', fuel: 65 }),
-  R('The Warlord', 'A heavy gunship and its escorts. Finish it.', { enemies: ['ace', 'striker', 'boss', 'ace'], weather: 'storm', fuel: 75 }),
+  R('Target Practice', 'One lightly armed drone. Shoot it down and bring the jet home.', { enemies: ['drone'], theme: 'desert' }),
+  R('First Contact', 'A hostile fighter with guns and one missile.', { enemies: ['fighter'], theme: 'islands' }),
+  R('Crosswind', 'Two hostiles with missiles. Watch the warning and drop flares.', { enemies: ['fighter', 'striker'], weather: 'breezy', theme: 'arctic' }),
+  R('Into the Murk', 'Three bandits in haze. Trust the radar.', { enemies: ['fighter', 'fighter', 'striker'], weather: 'fog', fuel: 90, theme: 'autumn' }),
+  R('Last Light', 'Dusk intercept against a strike flight.', { enemies: ['fighter', 'striker', 'striker'], weather: 'dusk', fuel: 80, theme: 'mesa' }),
+  R('Night Watch', 'Night fight with less fuel.', { enemies: ['fighter', 'striker', 'striker', 'drone'], weather: 'night', fuel: 75, theme: 'city' }),
+  R('Ace in the Rain', 'An ace leads this flight.', { enemies: ['striker', 'fighter', 'ace', 'fighter'], weather: 'rain', fuel: 70, theme: 'islands' }),
+  R('Thunderhead', 'Heavy turbulence, two aces, limited fuel.', { enemies: ['striker', 'ace', 'striker', 'ace', 'fighter'], weather: 'storm', fuel: 65, theme: 'volcanic' }),
+  R('The Warlord', 'A heavy gunship and its escorts. Finish it.', { enemies: ['ace', 'striker', 'boss', 'ace'], weather: 'storm', fuel: 75, theme: 'arctic' }),
 ];
 
 // Rounds past 10 are generated: more and nastier enemies, rotating weather.
@@ -55,6 +59,7 @@ export function getRound(n) {
   for (let i = 0; i < Math.min(5 + extra, 12); i++) enemies.push(i % 3 === 0 ? 'ace' : 'striker');
   if (n % 5 === 0) enemies.push('boss');
   const weather = ['night', 'rain', 'storm', 'fog'][extra % 4];
-  return { n, name: `Endless ${extra}`, brief: 'Survive. It only gets harder.', enemies, weather, fuel: Math.max(55, 75 - extra) };
+  const theme = ['valley', 'desert', 'islands', 'arctic', 'autumn', 'city', 'volcanic', 'mesa'][extra % 8];
+  return { n, theme, name: `Endless ${extra}`, brief: 'Survive. It only gets harder.', enemies, weather, fuel: Math.max(55, 75 - extra) };
 }
 export const CAMPAIGN_LENGTH = ROUNDS.length;

@@ -1,7 +1,7 @@
 // Three.js scene: terrain, runway, jets, effects and weather.
 import * as THREE from 'three';
 import { RUNWAY } from './config.js';
-import { heightAt } from './terrain.js';
+import { heightAt, getTheme } from './terrain.js';
 import { forwardOf } from './flight.js';
 import { makeJet, animateJet } from './jet.js';
 
@@ -18,23 +18,6 @@ export function createWorld(canvas) {
   const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x40503a, 1);
   scene.add(sun, hemi);
 
-  // Terrain
-  const size = 36000, seg = 220;
-  const geo = new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position, colors = [];
-  const c = new THREE.Color();
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i), h = heightAt(x, z);
-    pos.setY(i, h - 0.5);
-    const patch = Math.abs(Math.sin(Math.floor(x / 420) * 12.9898 + Math.floor(z / 420) * 78.233) * 43758.5453) % 1;
-    c.set(h > 520 ? 0xdfe6ea : h > 300 ? 0x7d705d : h > 60 ? 0x4f6b3a : [0x5d8143, 0x6f8f47, 0x8a8a4c][Math.floor(patch * 3)]);
-    c.offsetHSL(0, 0, (patch - 0.5) * 0.05);
-    colors.push(c.r, c.g, c.b);
-  }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
-  scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
-
   // Runway, markings, lights and base buildings
   const slab = (w, d, color, x, y, z, m) => {
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2), m ?? mat(color));
@@ -42,7 +25,7 @@ export function createWorld(canvas) {
     scene.add(mesh);
     return mesh;
   };
-  slab(RUNWAY.halfWidth * 2, RUNWAY.halfLen * 2, 0x3b3e44, 0, 0.3, 0);
+  slab(RUNWAY.halfWidth * 2, RUNWAY.halfLen * 2, 0x4d525b, 0, 0.3, 0);
   const white = glow(0xe8e8e8);
   for (let z = -RUNWAY.halfLen + 120; z < RUNWAY.halfLen - 100; z += 90) slab(1.6, 40, 0, 0, 0.55, z, white);
   for (const end of [-1, 1]) for (let x = -32; x <= 32; x += 8) slab(3.5, 45, 0, x, 0.55, end * (RUNWAY.halfLen - 45), white);
@@ -62,15 +45,80 @@ export function createWorld(canvas) {
   for (let i = 0; i < 4; i++) box(45, 16, 55, 0x8d97a3, -150, 1250 - i * 90);
   box(10, 45, 10, 0xb8b2a5, 130, 900);
   box(20, 8, 20, 0x2f4858, 130, 900);
-  const treeGeo = new THREE.ConeGeometry(9, 26, 6).translate(0, 13, 0);
-  const trees = new THREE.InstancedMesh(treeGeo, mat(0x2f5130), 1400);
-  const m4 = new THREE.Matrix4();
-  for (let i = 0; i < 1400; i++) {
-    const side = Math.random() < 0.5 ? -1 : 1;
-    const x = side * (250 + Math.random() * 3500), z = (Math.random() - 0.5) * 14000;
-    trees.setMatrixAt(i, m4.makeTranslation(x, heightAt(x, z), z));
+  // Terrain and scenery are rebuilt whenever the round's theme changes.
+  let land = null, landTheme = null;
+  function buildLandscape(theme) {
+    if (theme === landTheme) return;
+    landTheme = theme;
+    if (land) {
+      scene.remove(land);
+      land.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    }
+    land = new THREE.Group();
+    const size = 36000, seg = 220;
+    const geo = new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position, colors = [], col = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i), h = heightAt(x, z);
+      pos.setY(i, h - 0.5);
+      const patch = Math.abs(Math.sin(Math.floor(x / 420) * 12.9898 + Math.floor(z / 420) * 78.233) * 43758.5453) % 1;
+      const band = theme.bands.find(([min]) => h > min);
+      col.set(band ? band[1] : theme.ground[Math.floor(patch * 3)]);
+      // the airbase sits on its own patch of land in the sea
+      if (theme.water && Math.abs(x) < 700 && Math.abs(z) < 2600) col.set(Math.abs(x) < 450 && Math.abs(z) < 2300 ? 0x55813f : 0xd9c98f);
+      col.offsetHSL(0, 0, (patch - 0.5) * (theme.water && h <= 0 ? 0.015 : 0.06));
+      colors.push(col.r, col.g, col.b);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    land.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
+    scatter(theme, land);
+    scene.add(land);
   }
-  scene.add(trees);
+
+  function scatter(theme, group) {
+    const spots = [];
+    for (let tries = 0; spots.length < 1600 && tries < 9000; tries++) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const x = side * (260 + Math.random() ** 1.5 * 4500), z = (Math.random() - 0.5) * 15000;
+      const h = heightAt(x, z);
+      if (theme.water && h < 2 && !(Math.abs(x) < 450 && Math.abs(z) < 2300)) continue;
+      if (h > 480) continue;
+      spots.push([x, h, z]);
+    }
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), tint = new THREE.Color();
+    const place = (geometry, palette, size, extra = {}) => {
+      const inst = new THREE.InstancedMesh(geometry, mat(0xffffff, extra), spots.length);
+      spots.forEach(([x, y, z], i) => {
+        const [sx, sy, sz] = size(i);
+        inst.setMatrixAt(i, m4.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sx, sy, sz)));
+        inst.setColorAt(i, tint.set(palette[i % palette.length]));
+      });
+      group.add(inst);
+    };
+    const r = (i, a, b) => a + ((Math.sin(i * 91.7) * 9973) % 1 + 1) % 1 * (b - a);
+    const cone = () => new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0);
+    const trunk = () => new THREE.CylinderGeometry(1, 1, 1, 5).translate(0, 0.5, 0);
+    if (theme.props === 'pines') place(cone(), [0x2f5130, 0x3a5f34, 0x264526], (i) => [9, r(i, 18, 34), 9]);
+    if (theme.props === 'snowpines') place(cone(), [0x2d4a45, 0xdfe9ee, 0x3f5c58], (i) => [9, r(i, 16, 32), 9]);
+    if (theme.props === 'autumn') place(new THREE.IcosahedronGeometry(1, 0).translate(0, 0.8, 0), [0xc4561f, 0xd99a1e, 0x9c2f1d, 0x6b7a2a], (i) => [r(i, 8, 16), r(i, 10, 18), r(i, 8, 16)]);
+    if (theme.props === 'cacti') place(trunk(), [0x4c7a3d, 0x5d8a45], (i) => [r(i, 1.5, 3), r(i, 8, 24), r(i, 1.5, 3)]);
+    if (theme.props === 'rocks') place(new THREE.DodecahedronGeometry(1), [0x6b4a3a, 0x3b3230, 0x8a5a40], (i) => [r(i, 6, 34), r(i, 4, 24), r(i, 6, 34)]);
+    if (theme.props === 'palms') {
+      place(trunk(), [0x8a6a45], (i) => [1.2, r(i, 14, 24), 1.2]);
+      place(new THREE.OctahedronGeometry(1), [0x2f8a3e, 0x3c9c46], (i) => [11, 2.5, 11]);
+      // lift the fronds to the top of each trunk
+      const fronds = group.children.at(-1);
+      spots.forEach(([x, y, z], i) => fronds.setMatrixAt(i, m4.compose(new THREE.Vector3(x, y + r(i, 14, 24), z), q, new THREE.Vector3(11, 2.5, 11))));
+    }
+    if (theme.props === 'city') {
+      place(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), [0x8b96a8, 0xb8aa98, 0x5f7690, 0xd4d7dc, 0x7a6a66],
+        (i) => [r(i, 30, 75), r(i, 20, 60) + (i % 13 === 0 ? 160 : 0), r(i, 30, 75)]);
+      const lights = new THREE.BufferGeometry().setFromPoints(spots.flatMap(([x, y, z], i) =>
+        [0, 1, 2].map((k) => new THREE.Vector3(x + r(i + k, -60, 60), y + r(i * 3 + k, 3, 40), z + r(i * 7 + k, -60, 60)))));
+      group.add(new THREE.Points(lights, new THREE.PointsMaterial({ color: 0xffd98a, size: 7 })));
+    }
+  }
 
   // Landing gates on the southern approach
   const gates = new THREE.Group();
@@ -107,7 +155,7 @@ export function createWorld(canvas) {
   scene.add(rain);
   const seeds = Array.from({ length: 900 }, () => new THREE.Vector3(Math.random() * 120 - 60, Math.random() * 80 - 40, Math.random() * 120 - 60));
 
-  const player = makeJet(0x8d9cad);
+  const player = makeJet(0x8d9cad, 1, 'player');
   scene.add(player);
 
   // Pools keyed by the game objects they represent
@@ -166,6 +214,7 @@ export function createWorld(canvas) {
 
   function update(game, view, dt) {
     if (game.weather !== weather) setWeather(game.weather);
+    buildLandscape(getTheme());
     const p = game.plane;
     player.position.copy(p.pos);
     player.quaternion.copy(p.quat);
@@ -239,7 +288,8 @@ export function createWorld(canvas) {
       camera.quaternion.copy(p.quat);
     } else {
       if (view === 1) {
-        camera.position.copy(p.pos).add(offset.set(0, 6, 26).applyQuaternion(p.quat));
+        // With the wheels out the camera drops level with the jet so the gear is in plain view.
+        camera.position.copy(p.pos).add(offset.set(7 * p.gearPos, 6 - 5.4 * p.gearPos, 26 - 3 * p.gearPos).applyQuaternion(p.quat));
         camera.up.set(0, 1, 0).applyQuaternion(p.quat).lerp(tmp.set(0, 1, 0), 0.5).normalize();
       } else camera.position.copy(p.pos).add(offset.set(28, 5, 4).applyQuaternion(p.quat));
       camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + 2);

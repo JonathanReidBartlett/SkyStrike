@@ -4,12 +4,15 @@ import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares } from './game.js';
 import { autoland } from './autopilot.js';
-import { getRound, WEAPONS, WEATHER, CAMPAIGN_LENGTH } from './config.js';
+import { getRound, WEATHER, CAMPAIGN_LENGTH } from './config.js';
+import { THEMES } from './terrain.js';
+import * as shop from './arsenal.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'skystrike-save-v1';
-let save = { unlocked: 1, best: {}, invert: false };
+let save = { unlocked: 1, best: {}, invert: false, coins: shop.START_COINS, owned: shop.starterItems(), loadout: shop.defaultLoadout() };
 try { save = { ...save, ...JSON.parse(localStorage.getItem(SAVE)) }; } catch {}
+save.loadout = shop.sanitize(save.loadout, save.owned);
 const persist = () => { try { localStorage.setItem(SAVE, JSON.stringify(save)); } catch {} };
 
 let world;
@@ -31,7 +34,7 @@ addEventListener('resize', resize);
 resize();
 
 function show(id) {
-  for (const s of ['menu', 'briefing', 'pausemenu', 'result']) $(s).hidden = s !== id;
+  for (const s of ['menu', 'briefing', 'store', 'pausemenu', 'result']) $(s).hidden = s !== id;
   $('controls').hidden = id !== null;
 }
 
@@ -52,6 +55,7 @@ function menu() {
     list.appendChild(b);
   }
   $('invert').checked = save.invert;
+  $('coins').textContent = `${save.coins} coins`;
   show('menu');
 }
 
@@ -62,16 +66,83 @@ function brief(n) {
   audio.silence();
   hud.clear();
   const r = getRound(n);
-  const arms = Object.values(WEAPONS).filter((w) => w.unlock <= n).map((w) => w.name);
   $('btitle').textContent = `Round ${n}: ${r.name}`;
   $('btext').textContent = r.brief;
-  $('binfo').textContent = `Weather: ${WEATHER[r.weather].label}  |  Fuel: ${r.fuel}%  |  Hostiles: ${r.enemies.length}  |  Armament: ${arms.join(', ') || 'none'}`;
+  $('binfo').textContent = `${THEMES[r.theme].label}  |  ${WEATHER[r.weather].label}  |  Fuel ${r.fuel}%  |  Hostiles ${r.enemies.length}  |  Target time ${shop.parTime(r)} s`;
+  drawLoadout();
   show('briefing');
+}
+
+const SLOTS = [['gun', 'Gun (pick one)'], ['weapon', 'Missiles and energy weapons'], ['defense', 'Defense'], ['support', 'Support'], ['upgrade', 'Upgrades']];
+const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' });
+function card(title, info, on) {
+  const c = el('div', on ? 'card on' : 'card'), d = el('div', '', title);
+  d.appendChild(el('span', '', info));
+  c.appendChild(d);
+  return c;
+}
+function press(parent, label, enabled, run) {
+  const b = el('button', '', label);
+  b.disabled = !enabled;
+  b.onclick = run;
+  parent.appendChild(b);
+}
+
+function drawLoadout() {
+  const box = $('loadout'), l = save.loadout, max = shop.capacity(save.owned), used = shop.loadWeight(l);
+  box.innerHTML = '';
+  $('weightfill').style.width = `${(used / max) * 100}%`;
+  $('weighttext').textContent = `Weight ${used} / ${max}`;
+  const change = (id, q) => () => { shop.setQuantity(l, save.owned, id, q); persist(); drawLoadout(); };
+  const fits = (id, q) => shop.setQuantity(structuredClone(l), save.owned, id, q);
+  for (const [slot, label] of SLOTS) {
+    const owned = shop.ITEMS.filter((i) => i.slot === slot && slot !== 'upgrade' && save.owned.includes(i.id));
+    if (!owned.length) continue;
+    box.appendChild(el('h4', '', label));
+    for (const it of owned) {
+      const q = slot === 'gun' ? +(l.gun === it.id) : l.items[it.id] ?? 0;
+      const c = card(`${it.name}${q > 1 ? `  x${q}` : ''}`, `Weight ${it.weight}. ${it.info}`, q > 0);
+      if (slot === 'gun') press(c, q ? 'Fitted' : 'Fit', !q && fits(it.id), change(it.id, 1));
+      else {
+        press(c, '-', q > 0, change(it.id, q - 1));
+        press(c, '+', fits(it.id, q + 1), change(it.id, q + 1));
+      }
+      box.appendChild(c);
+    }
+  }
+}
+
+let storeReturn = 'menu';
+function openStore(from) {
+  storeReturn = from;
+  drawStore();
+  show('store');
+}
+function drawStore() {
+  const box = $('shop');
+  box.innerHTML = '';
+  $('storecoins').textContent = `${save.coins} coins`;
+  for (const [slot, label] of SLOTS) {
+    box.appendChild(el('h4', '', label.replace(' (pick one)', 's')));
+    for (const it of shop.ITEMS.filter((i) => i.slot === slot)) {
+      const have = save.owned.includes(it.id);
+      const c = card(it.name, `${it.weight ? `Weight ${it.weight}. ` : ''}${it.info}`, have);
+      press(c, have ? 'Owned' : `${it.price}`, !have && save.coins >= it.price, () => {
+        if (shop.buy(save, it.id)) { persist(); drawStore(); }
+      });
+      box.appendChild(c);
+    }
+  }
+}
+function closeStore() {
+  if (storeReturn === 'briefing') brief(selected);
+  else if (storeReturn === 'result') show('result');
+  else menu();
 }
 
 function start() {
   audio.start();
-  game = createGame(selected);
+  game = createGame(selected, save.loadout);
   paused = false; auto = null; endTimer = 0;
   input.reset();
   hud.reset();
@@ -101,14 +172,24 @@ function action(a) {
 
 function finish() {
   const won = game.phase === 'won';
+  const pay = $('pay');
+  pay.innerHTML = '';
   if (won) {
+    const firstClear = !save.best[game.round.n];
+    const r = shop.rewards(game, firstClear);
+    save.coins += r.total;
     save.unlocked = Math.max(save.unlocked, game.round.n + 1);
     save.best[game.round.n] = Math.max(save.best[game.round.n] || 0, game.score);
     persist();
+    for (const [label, coins] of [...r.lines, ['TOTAL COINS', r.total], ['Balance', save.coins]]) {
+      const row = pay.insertRow();
+      row.insertCell().textContent = label;
+      row.insertCell().textContent = coins;
+    }
   }
   audio.silence();
   $('rtitle').textContent = won ? 'MISSION COMPLETE' : 'MISSION FAILED';
-  $('rtext').textContent = won ? `Score ${game.score}  |  Kills ${game.kills}  |  Hull ${Math.round(game.plane.hp)}%  |  Fuel ${Math.round(game.plane.fuel)}%` : game.reason;
+  $('rtext').textContent = won ? `Score ${game.score}  |  Kills ${game.kills}` : `${game.reason}. No coins for a lost jet.`;
   $('next').hidden = !won;
   show('result');
 }
@@ -120,6 +201,10 @@ $('restart').onclick = start;
 $('quit').onclick = menu;
 $('retry').onclick = start;
 $('home').onclick = menu;
+$('openstore').onclick = () => openStore('menu');
+$('bstore').onclick = () => openStore('briefing');
+$('rstore').onclick = () => openStore('result');
+$('closestore').onclick = closeStore;
 $('next').onclick = () => brief(selected + 1);
 $('sound').onclick = () => { audio.start(); $('sound').textContent = audio.toggle() ? 'Sound: off' : 'Sound: on'; };
 $('invert').onchange = (e) => { save.invert = e.target.checked; persist(); };
@@ -158,7 +243,7 @@ function frame(now) {
   if (game.phase === 'won' || game.phase === 'failed') {
     if (!wasEnded) endTimer = 2;
     endTimer -= dt;
-    if (endTimer <= 0 && $('result').hidden) finish();
+    if (endTimer <= 0 && !game.paid) { game.paid = true; finish(); }
   }
 }
 requestAnimationFrame(frame);

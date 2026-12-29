@@ -1,6 +1,8 @@
 // Mission rules, enemy AI and weapons. No DOM access, so it runs headless in tests.
 import * as THREE from 'three';
 import { ENEMIES, WEAPONS, WEATHER, getRound, FLIGHT } from './config.js';
+import { arm, defaultLoadout, CAPACITY } from './arsenal.js';
+import { setTheme } from './terrain.js';
 import { createPlane, stepPlane, forwardOf } from './flight.js';
 import { heightAt } from './terrain.js';
 
@@ -9,13 +11,15 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const LOCK_TIME = 2.4;
 const angleBetween = (a, b) => Math.acos(Math.min(1, Math.max(-1, a.dot(b))));
 
-export function createGame(n) {
+export function createGame(n, loadout = defaultLoadout()) {
   const round = getRound(n);
-  const weapons = Object.keys(WEAPONS).filter((k) => WEAPONS[k].unlock <= round.n);
-  const ammo = Object.fromEntries(weapons.map((k) => [k, WEAPONS[k].ammo]));
+  setTheme(round.theme);
+  const kit = arm(loadout);
+  const plane = createPlane(round.fuel + kit.extraFuel);
+  plane.perf = 1 - 0.12 * Math.min(1, kit.load / (CAPACITY + 3)); // heavier jets are slower
   return {
-    round, weather: WEATHER[round.weather], plane: createPlane(round.fuel),
-    weapons, ammo, weapon: weapons.length > 1 ? 1 : 0, flares: 30,
+    round, weather: WEATHER[round.weather], plane, kit, towed: kit.towed, shield: kit.shield, sinceHit: 99,
+    weapons: kit.weapons, ammo: { ...kit.ammo }, ammoStart: { ...kit.ammo }, weapon: kit.selected, flares: kit.flares,
     enemies: [], wrecks: [], queue: [...round.enemies], shots: [], missiles: [], decoys: [], events: [],
     phase: 'takeoff', reason: '', time: 0, airTime: 0, maxAlt: 0, score: 0, kills: 0,
     target: null, lockTime: 0, locked: false, laserHeat: 0, overheated: false, laserOn: false,
@@ -79,8 +83,12 @@ function damageEnemy(g, e, amount) {
 
 function damagePlayer(g, amount, by) {
   if (finished(g)) return;
-  g.plane.hp -= amount;
-  emit(g, 'hit');
+  if (g.kit.armor) amount *= 0.65;
+  g.sinceHit = 0;
+  const soaked = Math.min(g.shield, amount);
+  g.shield -= soaked;
+  g.plane.hp -= amount - soaked;
+  emit(g, soaked ? 'shield' : 'hit');
   if (g.plane.hp <= 0) { g.plane.hp = 0; fail(g, by); }
 }
 
@@ -118,7 +126,7 @@ function updatePlayerWeapons(g, input, dt) {
       if (s < best) { best = s; g.target = e; }
     }
   }
-  g.laserHeat = Math.max(0, g.laserHeat - dt * (WEAPONS.laser.coolRate));
+  g.laserHeat = Math.max(0, g.laserHeat - dt * WEAPONS.laser.coolRate);
   if (g.laserHeat < 0.3) g.overheated = false;
   if (!w || p.onGround) return;
 
@@ -127,7 +135,7 @@ function updatePlayerWeapons(g, input, dt) {
   const dist = to ? to.length() : Infinity;
   const off = to ? angleBetween(to.clone().normalize(), fwd) : Math.PI;
 
-  if (w.lock) {
+  if (w.kind === 'missile') {
     if (t && dist < w.range && off < (w.cone * Math.PI) / 180) {
       g.lockTime += dt;
       if (g.lockTime >= w.lock && !g.locked) { g.locked = true; emit(g, 'lock'); }
@@ -143,19 +151,19 @@ function updatePlayerWeapons(g, input, dt) {
       } else launch(g, p.pos.clone().addScaledVector(fwd, 12), fwd, w, t, false);
       g.lockTime = 0; g.locked = false;
     }
-  } else if (key === 'cannon' && input.fire && g.ammo.cannon > 0 && g.gunCooldown <= 0) {
+  } else if (w.kind === 'gun' && input.fire && g.ammo[key] > 0 && g.gunCooldown <= 0) {
     g.gunCooldown = w.rate;
-    g.ammo.cannon--;
+    g.ammo[key]--;
     let dir = fwd.clone();
     // Aim assist: rounds bend toward the lead point when the nose is close.
     if (t && dist < w.range) {
       const lead = t.pos.clone().addScaledVector(t.dir, t.def.speed * (dist / (w.speed + p.speed))).sub(p.pos).normalize();
-      if (angleBetween(lead, fwd) < 0.11) dir = lead;
+      if (angleBetween(lead, fwd) < 0.09) dir = lead;
     }
     dir.add(V().set(rand(-.004, .004), rand(-.004, .004), rand(-.004, .004))).normalize();
-    g.shots.push({ pos: p.pos.clone().addScaledVector(fwd, 10), vel: dir.multiplyScalar(w.speed + p.speed), life: w.range / w.speed, hostile: false, damage: w.damage });
-    emit(g, 'gun');
-  } else if (key === 'laser' && input.fire && !g.overheated) {
+    g.shots.push({ pos: p.pos.clone().addScaledVector(fwd, 10), vel: dir.multiplyScalar(w.speed + p.speed), life: w.range / w.speed, hostile: false, damage: w.damage, radius: w.hitRadius });
+    emit(g, w.sound);
+  } else if (w.kind === 'beam' && input.fire && !g.overheated) {
     g.laserOn = true;
     g.laserHeat += dt * (w.heatRate + w.coolRate);
     if (g.laserHeat >= 1) { g.overheated = true; emit(g, 'message', { text: 'LASER OVERHEAT' }); }
@@ -171,7 +179,9 @@ function updateEnemy(g, e, dt) {
   e.evade -= dt; e.gunCd -= dt; e.missileCd -= dt;
 
   let want = toN.clone();
-  if (!def.gun) { // drones fly lazy circles
+  if (dist < 1600 && g.missiles.some((m) => !m.hostile && m.target === e && m.pos.distanceTo(e.pos) < 700)) e.evade = Math.max(e.evade, 1);
+
+  if (e.type === 'drone') { // drones fly lazy circles
     want.set(e.dir.z, 0, -e.dir.x).multiplyScalar(0.25).add(e.dir);
     if (dist > 2500) want.copy(toN);
   } else {
@@ -192,23 +202,28 @@ function updateEnemy(g, e, dt) {
   e.pos.addScaledVector(e.dir, speed * dt);
   e.pos.y = Math.max(e.pos.y, heightAt(e.pos.x, e.pos.z) + 80);
 
-  if (p.onGround || !def.gun) { e.lockT = 0; return; }
+  if (p.onGround) { e.lockT = 0; return; }
   const aim = angleBetween(e.dir, toN);
-  if (dist < 1100 && aim < 0.14 && e.gunCd <= 0) {
-    e.gunCd = e.type === 'ace' || e.type === 'boss' ? 0.14 : 0.24;
-    const spread = 0.022;
-    const dir = toN.clone().add(V().set(rand(-spread, spread), rand(-spread, spread), rand(-spread, spread))).normalize();
-    g.shots.push({ pos: e.pos.clone(), vel: dir.multiplyScalar(950), life: 1.4, hostile: true, damage: e.type === 'fighter' ? 1.4 : 2 });
+  if (dist < 1400 && aim < 0.18 && e.gunCd <= 0) {
+    e.gunCd = e.type === 'ace' || e.type === 'boss' ? 0.11 : e.type === 'drone' ? 0.35 : 0.2;
+    const spread = 0.025;
+    const lead = forwardOf(p.quat).multiplyScalar(p.speed * (dist / 1000) * 0.55).add(to).normalize();
+    const dir = lead.add(V().set(rand(-spread, spread), rand(-spread, spread), rand(-spread, spread))).normalize();
+    g.shots.push({ pos: e.pos.clone(), vel: dir.multiplyScalar(1000), life: 1.7, hostile: true, damage: def.gunDamage });
   }
   const incoming = g.missiles.filter((m) => m.hostile).length;
   // An enemy has to hold its lock before it can fire, which gives the player time to break it.
   if (e.missiles > 0 && e.missileCd <= 0 && dist > 700 && dist < 4500 && aim < 0.5 && incoming < 2) {
     e.lockT += dt;
-    if (e.lockT >= LOCK_TIME) {
+    if (e.lockT >= LOCK_TIME * (g.kit.ecm ? 2 : 1)) {
       e.lockT = 0;
       e.missiles--;
-      e.missileCd = rand(9, 14);
+      e.missileCd = rand(7, 11);
       launch(g, e.pos, e.dir, { speed: 390, turn: 0.9, damage: 34, life: 13 }, null, true);
+      if (g.kit.ecm && Math.random() < 0.3) {
+        g.missiles.at(-1).jammed = true;
+        emit(g, 'message', { text: 'MISSILE JAMMED' });
+      }
     }
   } else e.lockT = 0;
 }
@@ -216,7 +231,7 @@ function updateEnemy(g, e, dt) {
 /** What should be alarming the pilot right now. Shared by the HUD and the audio. */
 export function threats(g) {
   const p = g.plane;
-  const incoming = g.missiles.filter((m) => m.hostile && !m.decoy);
+  const incoming = g.missiles.filter((m) => m.hostile && !m.decoy && !m.jammed);
   let pullUp = false;
   if (!p.onGround && p.vspeed < -18) {
     const f = forwardOf(p.quat), ahead = 4; // seconds of look-ahead
@@ -243,14 +258,22 @@ function updateProjectiles(g, dt) {
       if (segmentHits(prev, s.pos, p.pos, 9)) { damagePlayer(g, s.damage, 'Shot down by cannon fire'); s.life = 0; }
     } else {
       for (const e of g.enemies) {
-        if (!e.dead && segmentHits(prev, s.pos, e.pos, 14 * e.def.size)) { damageEnemy(g, e, s.damage); emit(g, 'spark', { pos: e.pos.clone() }); s.life = 0; break; }
+        if (!e.dead && segmentHits(prev, s.pos, e.pos, s.radius * e.def.size)) { damageEnemy(g, e, s.damage); emit(g, 'spark', { pos: e.pos.clone() }); s.life = 0; break; }
       }
     }
   }
   for (const m of g.missiles) {
     m.life -= dt; m.arm -= dt;
     if (!m.hostile && m.target?.dead) m.target = g.enemies.find((e) => !e.dead) ?? null;
-    const goal = m.decoy ? m.decoy.pos : m.hostile ? p.pos : m.target?.pos;
+    // Towed decoy: swallows a missile just before it arrives.
+    if (m.hostile && !m.decoy && !m.jammed && g.towed > 0 && m.pos.distanceTo(p.pos) < 130) {
+      g.towed--;
+      m.life = 0;
+      emit(g, 'explosion', { pos: m.pos.clone() });
+      emit(g, 'message', { text: `TOWED DECOY HIT (${g.towed} LEFT)` });
+      continue;
+    }
+    const goal = m.jammed ? null : m.decoy ? m.decoy.pos : m.hostile ? p.pos : m.target?.pos;
     if (goal) {
       const want = goal.clone().sub(m.pos).normalize();
       const ang = angleBetween(m.dir, want);
@@ -261,11 +284,11 @@ function updateProjectiles(g, dt) {
     const prev = m.pos.clone();
     m.pos.addScaledVector(m.dir, (m.stats.speed + (m.hostile ? 0 : p.speed * 0.5)) * dt);
     if (m.hostile) {
-      if (!m.decoy && segmentHits(prev, m.pos, p.pos, 18)) { damagePlayer(g, m.stats.damage, 'Hit by a missile'); emit(g, 'explosion', { pos: m.pos.clone() }); m.life = 0; }
+      if (!m.decoy && !m.jammed && segmentHits(prev, m.pos, p.pos, 18)) { damagePlayer(g, m.stats.damage, 'Hit by a missile'); emit(g, 'explosion', { pos: m.pos.clone() }); m.life = 0; }
     } else if (m.arm <= 0) {
       for (const e of g.enemies) {
         if (e.dead || !segmentHits(prev, m.pos, e.pos, 25 * e.def.size)) continue;
-        if (e.def.flares && !m.flareChecked && Math.random() < e.def.flares) { m.flareChecked = true; emit(g, 'message', { text: `${e.def.name} USED FLARES` }); m.life = 0; }
+        if (e.def.flares && !m.stats.flareproof && !m.flareChecked && Math.random() < e.def.flares) { m.flareChecked = true; emit(g, 'message', { text: `${e.def.name} USED FLARES` }); m.life = 0; }
         else { damageEnemy(g, e, m.stats.damage); emit(g, 'explosion', { pos: m.pos.clone() }); m.life = 0; }
         break;
       }
@@ -339,6 +362,9 @@ export function stepGame(g, input, dt) {
     }
   }
 
+  g.sinceHit += dt;
+  if (g.kit.shield && g.sinceHit > 4) g.shield = Math.min(g.kit.shield, g.shield + 6 * dt);
+  if (g.kit.repair && p.hp < 60) p.hp = Math.min(60, p.hp + 1.2 * dt);
   updatePlayerWeapons(g, input, dt);
   for (const e of g.enemies) updateEnemy(g, e, dt);
   updateProjectiles(g, dt);

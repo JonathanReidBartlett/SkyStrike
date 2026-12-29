@@ -34,7 +34,7 @@ export function autoland(p, state) {
   const wantAlt = Math.max(0, dist) * 0.09;
   let pitch = clamp((wantAlt - p.pos.y) / 250 - 0.085, -0.13, 0.12);
   if (p.pos.y < 25) pitch = -0.02; // flare
-  const want = 105;
+  const want = 108;
   const cmd = steer(p, heading, pitch, clamp(0.3 + (want - p.speed) * 0.03, 0, 0.85));
   cmd.brake = p.speed > want + 30;
   return cmd;

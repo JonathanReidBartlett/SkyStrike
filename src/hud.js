@@ -1,6 +1,6 @@
 // 2D overlay: cockpit frame, instruments, radar, targeting and warnings.
 import * as THREE from 'three';
-import { WEAPONS } from './config.js';
+import { WEAPONS, FLIGHT } from './config.js';
 import { attitude, forwardOf } from './flight.js';
 import { objectiveText, currentWeapon, threats } from './game.js';
 
@@ -168,7 +168,7 @@ export function createHud(canvas) {
     const compact = H < 500;
     const ly = H * 0.34;
     text(`SPD ${Math.round(p.speed * 1.94)} kt`, W * 0.17, ly, compact ? 14 : 18);
-    text(`ALT ${Math.round(p.pos.y - 2.6)} m`, W * 0.79, ly, compact ? 14 : 18);
+    text(`ALT ${Math.round(p.pos.y - FLIGHT.gearHeight)} m`, W * 0.79, ly, compact ? 14 : 18);
     text(`V/S ${Math.round(p.vspeed)}`, W * 0.79, ly + 20, 11);
     text(`THR ${p.throttle > 0.92 ? 'AB' : Math.round(p.throttle * 100) + '%'}`, W * 0.17, ly + 20, 11, p.throttle > 0.92 ? AMBER : GREEN);
     const hdg = Math.round((att.heading * 180) / Math.PI + 360) % 360;
@@ -182,15 +182,22 @@ export function createHud(canvas) {
       ctx.fillStyle = color; ctx.fillRect(52, y - 5, 0.9 * Math.max(0, val), 10);
     };
     bar('HULL', p.hp, 18, p.hp < 35 ? RED : GREEN);
-    bar('FUEL', p.fuel, 34, p.fuel < 25 ? AMBER : '#6fc3ff');
+    bar('FUEL', Math.min(100, p.fuel), 34, p.fuel < 25 ? AMBER : '#6fc3ff');
+    if (p.fuel > 100) text(`+${Math.round(p.fuel - 100)}`, 146, 34, 11, '#6fc3ff', 'left');
+    if (g.kit.shield) { ctx.fillStyle = '#b48cff'; ctx.fillRect(52, 6, 90 * (g.shield / g.kit.shield), 4); }
     const key = currentWeapon(g);
     if (key) {
-      const ammo = key === 'laser' ? (g.overheated ? 'HOT' : `${Math.round(g.laserHeat * 100)}% heat`) : g.ammo[key];
+      const ammo = WEAPONS[key].kind === 'beam' ? (g.overheated ? 'HOT' : `${Math.round(g.laserHeat * 100)}% heat`) : g.ammo[key];
       text(`${WEAPONS[key].name}  ${ammo}`, 12, 52, 12, AMBER, 'left');
     }
     const moving = p.gearPos > 0 && p.gearPos < 1;
     text(`FLARES ${g.flares}   GEAR ${moving ? 'MOVING' : p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
-    text(`R${g.round.n}  SCORE ${g.score}`, 12, 84, 11, '#fff', 'left');
+    text(`R${g.round.n}  SCORE ${g.score}  TIME ${Math.floor(g.airTime)}s`, 12, 84, 11, '#fff', 'left');
+    if (g.kit.towed) text(`TOWED DECOY ${g.towed}`, 12, 100, 11, '#fff', 'left');
+    if (p.onGround && g.phase === 'takeoff') {
+      const rotate = p.speed >= FLIGHT.rotateSpeed;
+      text(rotate ? 'ROTATE - PULL UP' : `ROTATE AT ${Math.round(FLIGHT.rotateSpeed * 1.94)} kt`, W / 2, H * 0.3, 15, rotate ? AMBER : '#fff');
+    }
 
     radar(g, att);
 
