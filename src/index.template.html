@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b1020">
+<title>Sky Strike</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; overflow: hidden; background: #0b1020; color: #eaf2ff; font-family: system-ui, sans-serif; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #hud { pointer-events: none; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; padding: 16px; text-align: center; background: rgba(7,11,26,.88); overflow: auto; touch-action: pan-y; }
+  h1 { font-size: clamp(30px, 8vw, 54px); letter-spacing: .14em; color: #53ff9a; }
+  h2 { letter-spacing: .06em; }
+  p { max-width: 560px; line-height: 1.45; }
+  small { max-width: 600px; opacity: .75; line-height: 1.5; }
+  button { font: 700 15px system-ui, sans-serif; color: #eaf2ff; background: #1b2b4d; border: 1px solid #4a6aa8; border-radius: 10px; padding: 10px 18px; cursor: pointer; }
+  button.primary { background: #1f7a4d; border-color: #53ff9a; }
+  button:disabled { opacity: .3; cursor: default; }
+  #rounds { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 480px; }
+  #rounds button { width: 52px; height: 46px; padding: 0; }
+  #rounds button.done { border-color: #53ff9a; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  #controls button { position: fixed; touch-action: none; border-radius: 50%; width: 58px; height: 58px; padding: 0; font-size: 11px; background: rgba(27,43,77,.65); }
+  #stick { position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: 14px; width: 136px; height: 136px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(0,0,0,.25); touch-action: none; }
+  #knob { position: absolute; left: 40px; top: 40px; width: 52px; height: 52px; border-radius: 50%; background: rgba(255,255,255,.55); pointer-events: none; }
+  #throttle { position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: 14px; width: 44px; height: min(190px, 46vh); border-radius: 10px; border: 2px solid rgba(255,255,255,.35); background: rgba(0,0,0,.35); overflow: hidden; touch-action: none; }
+  #thrfill { position: absolute; bottom: 0; width: 100%; height: 0; background: rgba(83,255,154,.6); pointer-events: none; }
+  #throttle::before { content: "AB"; position: absolute; top: 0; width: 100%; height: 8%; min-height: 15px; font: 700 10px system-ui; text-align: center; background: rgba(255,194,71,.7); color: #000; }
+  #controls button.fire { right: 68px; bottom: 20px; width: 78px; height: 78px; background: rgba(170,40,30,.75); font-size: 14px; }
+  #controls button[data-action=flare] { right: 156px; bottom: 16px; }
+  #controls button[data-action=weapon] { right: 68px; bottom: 108px; }
+  #controls button[data-action=target] { right: 136px; bottom: 86px; }
+  #controls button[data-action=brake] { left: 160px; bottom: 14px; width: 50px; height: 50px; }
+  #controls button.top { top: 8px; width: 48px; height: 48px; }
+  #controls button[data-action=pause] { right: 8px; }
+  #controls button[data-action=view] { right: 64px; }
+  #controls button[data-action=gear] { right: 120px; }
+  #controls button#autobtn { right: 176px; top: 8px; width: 62px; height: 48px; border-radius: 12px; border-color: #6fc3ff; }
+  @media (max-width: 620px) {
+    #stick, #throttle { bottom: 130px; }
+    #controls button[data-action=brake] { left: 14px; bottom: 70px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<canvas id="hud"></canvas>
+
+<div id="controls" hidden>
+  <div id="stick"><div id="knob"></div></div>
+  <div id="throttle"><div id="thrfill"></div></div>
+  <button class="fire" data-action="fire">FIRE</button>
+  <button data-action="flare">FLARE</button>
+  <button data-action="weapon">WPN</button>
+  <button data-action="target">TGT</button>
+  <button data-action="brake">BRAKE</button>
+  <button class="top" data-action="pause">II</button>
+  <button class="top" data-action="view">VIEW</button>
+  <button class="top" data-action="gear">GEAR</button>
+  <button id="autobtn" data-action="auto" hidden>AUTO LAND</button>
+</div>
+
+<section id="menu" class="screen">
+  <h1>SKY STRIKE</h1>
+  <p>Take off. Fight. Bring it home.</p>
+  <div id="rounds"></div>
+  <div class="row">
+    <button id="sound">Sound: on</button>
+    <label><input type="checkbox" id="invert"> Invert pitch (push up to climb)</label>
+  </div>
+  <small><b>Touch:</b> left stick flies (pull down to climb), right slider is throttle, top of the slider is afterburner. Turn your phone sideways.<br>
+  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, C view, G gear, B brake, L auto-land, P pause.</small>
+</section>
+<section id="briefing" class="screen" hidden>
+  <h2 id="btitle"></h2>
+  <p id="btext"></p>
+  <small id="binfo"></small>
+  <div class="row"><button id="back">Back</button><button id="fly" class="primary">Take off</button></div>
+</section>
+<section id="pausemenu" class="screen" hidden>
+  <h2>PAUSED</h2>
+  <div class="row"><button id="resume" class="primary">Resume</button><button id="restart">Restart</button><button id="quit">Menu</button></div>
+</section>
+<section id="result" class="screen" hidden>
+  <h2 id="rtitle"></h2>
+  <p id="rtext"></p>
+  <div class="row"><button id="home">Menu</button><button id="retry">Fly again</button><button id="next" class="primary">Next round</button></div>
+</section>
+<script>/*__BUNDLE__*/</script>
+</body>
+</html>

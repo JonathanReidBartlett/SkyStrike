@@ -1,0 +1,202 @@
+// 2D overlay: cockpit frame, instruments, radar, targeting and warnings.
+import * as THREE from 'three';
+import { WEAPONS } from './config.js';
+import { attitude, forwardOf } from './flight.js';
+import { objectiveText, currentWeapon } from './game.js';
+
+const GREEN = '#53ff9a', AMBER = '#ffc247', RED = '#ff5148';
+const v = new THREE.Vector3();
+
+export function createHud(canvas) {
+  const ctx = canvas.getContext('2d');
+  let W = 0, H = 0, message = '', messageT = 0, hitT = 0;
+
+  function resize(w, h) {
+    const r = Math.min(window.devicePixelRatio, 2);
+    W = w; H = h;
+    canvas.width = w * r; canvas.height = h * r;
+    ctx.setTransform(r, 0, 0, r, 0, 0);
+  }
+  const text = (s, x, y, size = 14, color = GREEN, align = 'center') => {
+    ctx.font = `bold ${size}px ui-monospace, Menlo, monospace`;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,.6)';
+    ctx.strokeText(s, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(s, x, y);
+  };
+  const line = (pts, color = GREEN, width = 2) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  };
+  const circle = (x, y, r, color = GREEN, width = 2) => {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  };
+  function project(pos, camera) {
+    v.copy(pos).applyMatrix4(camera.matrixWorldInverse);
+    const behind = v.z > 0, cx = v.x, cy = v.y;
+    v.applyMatrix4(camera.projectionMatrix);
+    return { x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * H, behind, cx, cy };
+  }
+
+  function cockpit(att) {
+    ctx.fillStyle = '#12161d';
+    ctx.strokeStyle = '#2c333f';
+    ctx.lineWidth = 3;
+    const poly = (pts) => {
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)));
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    };
+    // glare shield and canopy rails
+    poly([[0, 1], [0, 0.9], [0.22, 0.82], [0.36, 0.79], [0.64, 0.79], [0.78, 0.82], [1, 0.9], [1, 1]]);
+    poly([[0, 0], [0.09, 0], [0.025, 0.45], [0, 0.6]]);
+    poly([[1, 0], [0.91, 0], [0.975, 0.45], [1, 0.6]]);
+    // attitude indicator
+    const x = W / 2, y = W < 620 ? H * 0.66 : H * 0.895, r = Math.min(H * 0.09, 40);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
+    ctx.translate(x, y); ctx.rotate(-att.bank);
+    const off = att.pitch * r * 1.6;
+    ctx.fillStyle = '#3b79c4'; ctx.fillRect(-r * 3, -r * 3 + off, r * 6, r * 3);
+    ctx.fillStyle = '#7a5530'; ctx.fillRect(-r * 3, off, r * 6, r * 3);
+    ctx.restore();
+    line([[x - r * 0.6, y], [x - r * 0.2, y], [x, y + 5], [x + r * 0.2, y], [x + r * 0.6, y]], AMBER, 3);
+    circle(x, y, r, '#8c96a5', 3);
+  }
+
+  function radar(g, att) {
+    const tall = W < 620, R = tall ? 52 : Math.min(64, H * 0.16), range = 8000;
+    const x = tall ? W - R - 12 : W / 2 - Math.min(150, W * 0.19), y = tall ? 66 + R : H - R - 10;
+    ctx.fillStyle = 'rgba(4,20,12,.82)';
+    ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
+    circle(x, y, R); circle(x, y, R / 2, 'rgba(83,255,154,.35)', 1);
+    const sweep = (g.time * 2.5) % (Math.PI * 2);
+    line([[x, y], [x + Math.sin(sweep) * R, y - Math.cos(sweep) * R]], 'rgba(83,255,154,.5)', 1);
+    const p = g.plane.pos, c = Math.cos(att.heading), s = Math.sin(att.heading);
+    const map = (q) => {
+      const dx = q.x - p.x, dz = q.z - p.z;
+      let rx = (dx * c + dz * s) * (R / range), ry = (-dx * s + dz * c) * (R / range);
+      const d = Math.hypot(rx, ry);
+      if (d > R - 4) { rx *= (R - 4) / d; ry *= (R - 4) / d; }
+      return [x + rx, y + ry];
+    };
+    line([map({ x: 0, z: 1500 }), map({ x: 0, z: -1500 })], '#ffffff', 3);
+    for (const e of g.enemies) {
+      const [ex, ey] = map(e.pos), big = e.type === 'boss' ? 6 : 3.5;
+      ctx.fillStyle = RED; ctx.fillRect(ex - big, ey - big, big * 2, big * 2);
+      if (e === g.target) circle(ex, ey, big + 3, '#fff', 1);
+      text(e.pos.y > p.y + 150 ? '▲' : e.pos.y < p.y - 150 ? '▼' : '', ex + 9, ey, 8, RED);
+    }
+    for (const m of g.missiles) if (m.hostile) { const [mx, my] = map(m.pos); circle(mx, my, 3, AMBER); }
+    line([[x, y - 7], [x + 5, y + 5], [x - 5, y + 5], [x, y - 7]]);
+  }
+
+  function targeting(g, camera) {
+    const p = g.plane, key = currentWeapon(g), w = WEAPONS[key];
+    for (const e of g.enemies) {
+      const s = project(e.pos, camera), sel = e === g.target;
+      const km = (e.pos.distanceTo(p.pos) / 1000).toFixed(1);
+      if (!s.behind && s.x > 20 && s.x < W - 20 && s.y > 20 && s.y < H - 20) {
+        const r = sel ? 18 : 12, color = sel && g.locked ? RED : sel ? AMBER : GREEN;
+        line([[s.x - r, s.y - r], [s.x + r, s.y - r], [s.x + r, s.y + r], [s.x - r, s.y + r], [s.x - r, s.y - r]], color, sel ? 2 : 1);
+        text(`${e.def.name} ${km}`, s.x, s.y - r - 9, 11, color);
+        ctx.fillStyle = RED; ctx.fillRect(s.x - r, s.y + r + 4, 2 * r * Math.max(0, e.hp / e.def.hp), 3);
+        if (sel && w?.lock && g.lockTime > 0) {
+          if (g.locked) text('LOCK - FIRE', s.x, s.y + r + 18, 13, RED);
+          else circle(s.x, s.y, r + 24 * (1 - g.lockTime / w.lock), AMBER);
+        }
+      } else if (sel) {
+        const a = Math.atan2(-s.cy, s.cx), rad = Math.min(W, H) * 0.3;
+        const ax = W / 2 + Math.cos(a) * rad, ay = H / 2 + Math.sin(a) * rad;
+        line([[ax + Math.cos(a + 2.5) * 16, ay + Math.sin(a + 2.5) * 16], [ax, ay], [ax + Math.cos(a - 2.5) * 16, ay + Math.sin(a - 2.5) * 16]], AMBER, 4);
+        text(`${km} km`, ax - Math.cos(a) * 30, ay - Math.sin(a) * 30, 11, AMBER);
+      }
+    }
+    if (g.phase === 'return') {
+      const s = project(v.set(0, 20, 0).clone(), camera);
+      const km = (Math.hypot(p.pos.x, p.pos.z) / 1000).toFixed(1);
+      if (!s.behind) { circle(s.x, s.y, 9, '#fff'); text(`BASE ${km}`, s.x, s.y - 18, 12, '#fff'); }
+    }
+    // gun sight / flight path reference
+    const nose = project(p.pos.clone().addScaledVector(forwardOf(p.quat), 1200), camera);
+    if (!nose.behind) {
+      circle(nose.x, nose.y, 14, GREEN, 1.5);
+      line([[nose.x - 26, nose.y], [nose.x - 14, nose.y]]);
+      line([[nose.x + 14, nose.y], [nose.x + 26, nose.y]]);
+      circle(nose.x, nose.y, 1.5);
+    }
+  }
+
+  function warnings(g) {
+    const p = g.plane, list = [];
+    const incoming = g.missiles.filter((m) => m.hostile && !m.decoy);
+    if (incoming.length) list.push([`MISSILE ${(Math.min(...incoming.map((m) => m.pos.distanceTo(p.pos))) / 1000).toFixed(1)} km - FLARE!`, RED, true]);
+    else if (g.enemies.some((e) => e.def.gun && e.pos.distanceTo(p.pos) < 1200 && e.dir.angleTo(v.copy(p.pos).sub(e.pos)) < 0.25)) list.push(['BANDIT ON YOU - BREAK!', AMBER, true]);
+    if (!p.onGround && p.stalled) list.push(['STALL - ADD POWER', RED, true]);
+    if (!p.onGround && !p.gear && p.vspeed < -20 && p.pos.y < -p.vspeed * 4) list.push(['PULL UP', RED, true]);
+    if (g.phase === 'return' && !p.onGround && !p.gear && p.pos.y < 220) list.push(['GEAR DOWN', AMBER, true]);
+    if (p.fuel <= 0) list.push(['FLAMEOUT - GLIDE', RED]);
+    else if (p.fuel < 25) list.push(['BINGO FUEL', AMBER]);
+    if (p.hp < 35) list.push(['DAMAGE CRITICAL', RED]);
+    if (g.outOfBounds) list.push(['LEAVING COMBAT AREA', AMBER]);
+    return list;
+  }
+
+  function draw(g, camera, view, dt, extra = {}) {
+    ctx.clearRect(0, 0, W, H);
+    const p = g.plane, att = attitude(p);
+    targeting(g, camera);
+    if (view === 0) cockpit(att);
+
+    const compact = H < 500;
+    const ly = H * 0.34;
+    text(`SPD ${Math.round(p.speed * 1.94)} kt`, W * 0.17, ly, compact ? 14 : 18);
+    text(`ALT ${Math.round(p.pos.y - 2.6)} m`, W * 0.79, ly, compact ? 14 : 18);
+    text(`V/S ${Math.round(p.vspeed)}`, W * 0.79, ly + 20, 11);
+    text(`THR ${p.throttle > 0.92 ? 'AB' : Math.round(p.throttle * 100) + '%'}`, W * 0.17, ly + 20, 11, p.throttle > 0.92 ? AMBER : GREEN);
+    const hdg = Math.round((att.heading * 180) / Math.PI + 360) % 360;
+    const top = W < 620 ? 190 : 42;
+    text(`HDG ${String(hdg).padStart(3, '0')}`, W / 2, top + 20, 13);
+    text(objectiveText(g), W / 2, top, compact || W < 620 ? 13 : 16, '#fff');
+
+    const bar = (label, val, y, color) => {
+      text(label, 12, y, 11, '#fff', 'left');
+      ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(52, y - 5, 90, 10);
+      ctx.fillStyle = color; ctx.fillRect(52, y - 5, 0.9 * Math.max(0, val), 10);
+    };
+    bar('HULL', p.hp, 18, p.hp < 35 ? RED : GREEN);
+    bar('FUEL', p.fuel, 34, p.fuel < 25 ? AMBER : '#6fc3ff');
+    const key = currentWeapon(g);
+    if (key) {
+      const ammo = key === 'laser' ? (g.overheated ? 'HOT' : `${Math.round(g.laserHeat * 100)}% heat`) : g.ammo[key];
+      text(`${WEAPONS[key].name}  ${ammo}`, 12, 52, 12, AMBER, 'left');
+    }
+    text(`FLARES ${g.flares}   GEAR ${p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
+    text(`R${g.round.n}  SCORE ${g.score}`, 12, 84, 11, '#fff', 'left');
+
+    radar(g, att);
+
+    warnings(g).forEach(([msg, color, blink], i) => {
+      if (!blink || Math.floor(g.time * 4) % 2 === 0) text(msg, W / 2, H * 0.22 + i * 22, 18, color);
+    });
+    if (extra.auto) text('AUTO-LAND ENGAGED', W / 2, H * 0.68, 13, '#6fc3ff');
+    messageT -= dt;
+    if (messageT > 0) text(message, W / 2, H * 0.62, 15, '#fff');
+    hitT = Math.max(0, hitT - dt);
+    if (hitT > 0) { ctx.fillStyle = `rgba(255,40,20,${hitT})`; ctx.fillRect(0, 0, W, H); }
+  }
+
+  return {
+    draw, resize,
+    say: (s) => { message = s; messageT = 2.5; },
+    hit: () => { hitT = 0.3; },
+    clear: () => ctx.clearRect(0, 0, W, H),
+    reset: () => { messageT = 0; hitT = 0; },
+  };
+}

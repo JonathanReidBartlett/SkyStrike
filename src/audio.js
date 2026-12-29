@@ -1,0 +1,68 @@
+// Synthesised sound, so there are no asset files to load.
+export function createAudio() {
+  let ac, engine, engineGain, noise, muted = false, beepT = 0;
+
+  function start() {
+    if (ac) return ac.resume();
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    ac = new AC();
+    noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource();
+    src.buffer = noise; src.loop = true;
+    engine = ac.createBiquadFilter(); engine.type = 'lowpass'; engine.frequency.value = 200;
+    engineGain = ac.createGain(); engineGain.gain.value = 0;
+    src.connect(engine).connect(engineGain).connect(ac.destination);
+    src.start();
+  }
+  function tone(freq, dur, type = 'square', vol = 0.06, to = freq) {
+    if (!ac || muted) return;
+    const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(ac.destination);
+    o.start(t); o.stop(t + dur);
+  }
+  function burst(dur, freq, vol) {
+    if (!ac || muted) return;
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime;
+    s.buffer = noise; f.type = 'lowpass'; f.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f).connect(g).connect(ac.destination);
+    s.start(t); s.stop(t + dur);
+  }
+  return {
+    start,
+    event(e) {
+      if (e.type === 'gun') burst(0.07, 1800, 0.18);
+      if (e.type === 'missile') burst(0.8, 900, e.hostile ? 0.15 : 0.35);
+      if (e.type === 'explosion') burst(e.big ? 1.8 : 0.9, 420, e.big ? 0.8 : 0.45);
+      if (e.type === 'hit') burst(0.2, 700, 0.5);
+      if (e.type === 'lock') tone(1400, 0.35);
+      if (e.type === 'flare') burst(0.3, 3000, 0.15);
+      if (e.type === 'touchdown') burst(0.4, 300, 0.5);
+    },
+    update(g, dt) {
+      if (!ac) return;
+      const p = g?.plane;
+      const live = p && !muted && g.phase !== 'failed' && g.phase !== 'won';
+      engineGain.gain.setTargetAtTime(live ? 0.04 + p.throttle * 0.12 : 0, ac.currentTime, 0.1);
+      if (!live) return;
+      engine.frequency.setTargetAtTime(180 + p.throttle * 700 + p.speed, ac.currentTime, 0.1);
+      beepT -= dt;
+      if (beepT <= 0) {
+        if (g.missiles.some((m) => m.hostile && !m.decoy)) { tone(980, 0.09, 'square', 0.09); beepT = 0.18; }
+        else if (g.laserOn) { tone(2200, 0.1, 'sawtooth', 0.04, 1500); beepT = 0.09; }
+        else if (p.stalled && !p.onGround) { tone(320, 0.2); beepT = 0.4; }
+      }
+    },
+    toggle() { muted = !muted; return muted; },
+    silence() { engineGain?.gain.setTargetAtTime(0, ac.currentTime, 0.05); },
+  };
+}

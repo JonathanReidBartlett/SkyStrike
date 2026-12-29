@@ -1,0 +1,29 @@
+{
+  "name": "skystrike",
+  "version": "1.0.0",
+  "description": "Sky Strike: a modern jet fighter game",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "balance": "node test/balance.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JonathanReidBartlett/skystrike.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/JonathanReidBartlett/skystrike/issues"
+  },
+  "homepage": "https://github.com/JonathanReidBartlett/skystrike#readme",
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "type": "module",
+  "private": true
+}
