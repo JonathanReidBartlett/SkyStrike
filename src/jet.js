@@ -278,7 +278,7 @@ export function makeJet(color, scale = 1, livery = 'enemy') {
   // aft and inward while each wheel turns flat to fit beside the intake duct.
   const legs = [];
   const rim = metal(0xf2f4f7, { metalness: 0.1 }), chrome = metal(0xcfd6de, { metalness: 0.6, roughness: 0.25 });
-  const DOWN = new THREE.Vector3(0, -1, 0), AXLE = new THREE.Vector3(1, 0, 0), UP = new THREE.Vector3(0, 1, 0);
+  const DOWN = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0);
   const rod = (parent, from, to, r, mat) => {
     const d = to.clone().sub(from);
     const m = mesh(parent, new THREE.CylinderGeometry(r, r, d.length(), 8), mat);
@@ -302,7 +302,7 @@ export function makeJet(color, scale = 1, livery = 'enemy') {
     jet.add(leg);
     const swingUp = new THREE.Quaternion().setFromUnitVectors(end.clone().normalize(), stowed.clone().sub(pivot).normalize());
     // Wheel twist that leaves the axle vertical once the leg is stowed.
-    const turn = flat ? swingUp.clone().invert().multiply(new THREE.Quaternion().setFromUnitVectors(AXLE, UP)) : new THREE.Quaternion();
+    const turn = flat ? swingUp.clone().invert().multiply(new THREE.Quaternion().setFromUnitVectors(V3(Math.sign(pivot.x), 0, 0), UP)) : new THREE.Quaternion(); // mirrored left/right
     legs.push({ leg, wheel, swingUp, turn });
     return leg;
   };
