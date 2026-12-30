@@ -98,7 +98,7 @@ export function arm(loadout) {
 /** Ejecting loses the jet, but half of the kill bounty still comes home. */
 export const salvage = (g) => Math.round(g.score / 20);
 
-export const parTime = (round) => (round.goal ? 150 : 90 + 45 * round.enemies.length);
+export const parTime = (round) => (round.goal ? 150 : 90 + 45 * round.enemies.length + 30 * (round.ground?.length ?? 0));
 
 /** Coins for a won sortie, as [label, coins] lines. Replays pay half. */
 export function rewards(g, firstClear) {
@@ -108,8 +108,8 @@ export function rewards(g, firstClear) {
   const par = parTime(g.round), t = Math.round(g.airTime);
   lines.push([`Flight time ${t} s (target ${par} s)`, Math.max(0, Math.round((par - t) * 1.5))]);
   lines.push([`Fuel saved ${Math.round(g.plane.fuel)}%`, Math.round(Math.min(100, g.plane.fuel) * 1.2)]);
-  if (g.round.enemies.length) {
-    const limited = g.weapons.filter((k) => Number.isFinite(WEAPONS[k].ammo ?? Infinity));
+  if (g.round.enemies.length || g.ground.length) {
+    const limited = g.weapons.filter((k) => k !== 'bomb' && Number.isFinite(WEAPONS[k].ammo ?? Infinity));
     const left = limited.reduce((s, k) => s + g.ammo[k] / g.ammoStart[k], 0) / (limited.length || 1);
     lines.push([`Ammo saved ${Math.round(left * 100)}%`, Math.round(left * 120)]);
   }

@@ -43,10 +43,27 @@ export const THEMES = {
 };
 
 let theme = THEMES.valley;
-export const setTheme = (name) => (theme = THEMES[name] ?? THEMES.valley);
+let pads = [];
+export const setTheme = (name) => { pads = []; theme = THEMES[name] ?? THEMES.valley; };
 export const getTheme = () => theme;
 
+/** Level the ground around these [x, z] points, so installations sit on it instead of inside it. */
+export function setPads(points) {
+  pads = [];
+  pads = points.map(([x, z]) => ({ x, z, h: heightAt(x, z) }));
+}
+export const padKey = () => pads.map((p) => `${p.x},${p.z}`).join(';');
+
 export function heightAt(x, z) {
+  let h = terrainAt(x, z);
+  for (const p of pads) {
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d < 600) h += (p.h - h) * (1 - smooth(260, 600, d));
+  }
+  return h;
+}
+
+function terrainAt(x, z) {
   // The corridor around the runway and its approaches stays perfectly flat.
   // At sea that corridor stretches east far enough to hold the carrier.
   const dx = Math.max(0, x - (theme.water ? 4200 : 900), -900 - x), dz = Math.max(0, Math.abs(z) - 6500);

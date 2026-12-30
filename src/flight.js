@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FLIGHT, G, RUNWAY } from './config.js';
 import { heightAt, getTheme } from './terrain.js';
+import { LEAK_RATE } from './damage.js';
 import { CARRIER, LANDING, CATAPULT, toLanding, deckY, onDeck, hitsIsland, startOf } from './bases.js';
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
@@ -14,7 +15,7 @@ export function createPlane(fuel = 100, from = 'land') {
     pos: new THREE.Vector3(s.x, s.y, s.z),
     surface: from, cat: from === 'carrier' ? 'ready' : null, catT: 0, trap: null, hook: false,
     quat: new THREE.Quaternion(),
-    speed: 0, throttle: 0, fuel, hp: 100, perf: 1, tanks: 0, ext: 0,
+    speed: 0, throttle: 0, fuel, hp: 100, perf: 1, fail: {}, tanks: 0, ext: 0,
     gear: true, gearPos: 1, stick: { pitch: 0, roll: 0, brake: false }, onGround: true, stalled: false, vspeed: 0,
   };
 }
@@ -40,15 +41,16 @@ export const onRunway = (pos) => Math.abs(pos.x) <= RUNWAY.halfWidth && Math.abs
  * Returns null, 'takeoff', 'touchdown' or {crash: reason}.
  */
 export function stepPlane(p, input, dt, env = {}) {
-  p.throttle = p.fuel > 0 ? clamp(input.throttle, 0, 1) : 0;
+  p.throttle = p.fuel > 0 ? clamp(input.throttle, 0, p.fail.engine ? 0.92 : 1) : 0;
   const ab = p.throttle > 0.92;
   p.stick = { pitch: input.pitch, roll: input.roll, brake: !!input.brake };
-  p.gearPos = clamp(p.gearPos + (p.gear ? dt : -dt) / 2.2, 0, 1); // 2.2 s to travel
+  // 2.2 s to travel; without hydraulics the gear free-falls slowly
+  p.gearPos = clamp(p.gearPos + (p.gear ? dt : -dt) / (p.fail.gear ? 6 : 2.2), 0, 1);
   const burn = dt * (ab ? FLIGHT.abBurn : FLIGHT.idleBurn + p.throttle * FLIGHT.throttleBurn);
-  p.fuel = Math.max(0, p.fuel - burn);
+  p.fuel = Math.max(0, p.fuel - burn - (p.fail.leak && !p.onGround ? LEAK_RATE * dt : 0));
   p.ext = Math.max(0, p.ext - burn); // external tanks are drained first
   const perf = p.perf * (1 - FLIGHT.tankPenalty * p.tanks);
-  const thrust = (ab ? FLIGHT.abThrust : (p.throttle / 0.92) * FLIGHT.milThrust) * perf;
+  const thrust = (ab ? FLIGHT.abThrust : (p.throttle / 0.92) * FLIGHT.milThrust) * perf * (p.fail.engine ? 0.7 : 1);
   const drag = FLIGHT.drag * (1 + FLIGHT.tankDrag * p.tanks) * p.speed * p.speed + (p.gear ? 0.0001 * p.speed * p.speed : 0) + (input.brake ? FLIGHT.airbrake : 0);
   const fwd = forwardOf(p.quat);
   // env.deck is set when the mission has a carrier: {t, sea}
@@ -122,7 +124,7 @@ export function stepPlane(p, input, dt, env = {}) {
   }
 
   p.speed = clamp(p.speed + (thrust - drag - G * 0.75 * fwd.y) * dt, 0, 420);
-  const authority = clamp((p.speed - 30) / 90, 0.15, 1) * perf;
+  const authority = clamp((p.speed - 30) / 90, 0.15, 1) * perf * (p.fail.controls ? 0.65 : 1);
   p.quat.multiply(tq.setFromAxisAngle(X, input.pitch * FLIGHT.pitchRate * authority * dt));
   p.quat.multiply(tq.setFromAxisAngle(Z, -input.roll * FLIGHT.rollRate * authority * dt));
 

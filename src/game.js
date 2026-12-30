@@ -2,9 +2,11 @@
 import * as THREE from 'three';
 import { ENEMIES, WEAPONS, WEATHER, getRound, FLIGHT } from './config.js';
 import { arm, defaultLoadout, CAPACITY } from './arsenal.js';
-import { setTheme } from './terrain.js';
+import { setTheme, setPads } from './terrain.js';
 import { createPlane, stepPlane, forwardOf, mach } from './flight.js';
 import { heightAt } from './terrain.js';
+import { breakSystems, FAILURES } from './damage.js';
+import { makeTarget, lineOfSight, impactPoint, blastDamage, BOMB_GRAVITY } from './ground.js';
 
 const V = () => new THREE.Vector3();
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -14,14 +16,18 @@ const angleBetween = (a, b) => Math.acos(Math.min(1, Math.max(-1, a.dot(b))));
 export function createGame(n, loadout = defaultLoadout()) {
   const round = getRound(n);
   setTheme(round.theme);
+  setPads((round.ground ?? []).map(([, x, z]) => [x, z]));
   const kit = arm(loadout);
   const plane = createPlane(round.fuel + kit.extraFuel, round.from);
   plane.tanks = kit.tanks;
   plane.ext = kit.extraFuel;
   plane.perf = 1 - 0.12 * Math.min(1, kit.load / (CAPACITY + 3)); // heavier jets are slower
+  const weapons = [...kit.weapons], ammo = { ...kit.ammo };
+  if (round.ground) { weapons.push('bomb'); ammo.bomb = WEAPONS.bomb.ammo; } // issued for strike missions
   return {
+    ground: (round.ground ?? []).map((t, i) => makeTarget(t, i + 1)), bombs: [], bombCooldown: 0, repairT: 0,
     round, weather: WEATHER[round.weather], plane, kit, towed: kit.towed, shield: kit.shield, sinceHit: 99,
-    weapons: kit.weapons, ammo: { ...kit.ammo }, ammoStart: { ...kit.ammo }, weapon: kit.selected, flares: kit.flares,
+    weapons, ammo, ammoStart: { ...ammo }, weapon: round.ground ? weapons.length - 1 : kit.selected, flares: kit.flares,
     enemies: [], wrecks: [], dropped: [], queue: [...round.enemies], shots: [], missiles: [], decoys: [], events: [],
     phase: 'takeoff', reason: '', time: 0, airTime: 0, maxAlt: 0, score: 0, kills: 0,
     target: null, lockTime: 0, locked: false, laserHeat: 0, overheated: false, laserOn: false,
@@ -91,8 +97,10 @@ function damagePlayer(g, amount, by) {
   g.sinceHit = 0;
   const soaked = Math.min(g.shield, amount);
   g.shield -= soaked;
+  const before = g.plane.hp;
   g.plane.hp -= amount - soaked;
   emit(g, soaked ? 'shield' : 'hit');
+  for (const k of breakSystems(g.plane, before, g.plane.hp)) emit(g, 'message', { text: FAILURES[k] });
   if (g.plane.hp <= 0) {
     // The jet is going down: a few seconds to eject before it blows up.
     g.plane.hp = 0;
@@ -224,7 +232,13 @@ function updatePlayerWeapons(g, input, dt) {
   }
   g.laserHeat = Math.max(0, g.laserHeat - dt * WEAPONS.laser.coolRate);
   if (g.laserHeat < 0.3) g.overheated = false;
+  g.bombCooldown -= dt;
   if (!w || p.onGround) return;
+  if (w.kind === 'bomb') {
+    g.lockTime = 0; g.locked = false;
+    if (input.firePressed && g.ammo.bomb > 0 && g.bombCooldown <= 0) dropBomb(g);
+    return;
+  }
 
   const t = g.target;
   const to = t ? t.pos.clone().sub(p.pos) : null;
@@ -233,7 +247,7 @@ function updatePlayerWeapons(g, input, dt) {
 
   if (w.kind === 'missile') {
     if (t && dist < w.range && off < (w.cone * Math.PI) / 180) {
-      g.lockTime += dt;
+      g.lockTime += p.fail.radar ? dt / 2 : dt;
       if (g.lockTime >= w.lock && !g.locked) { g.locked = true; emit(g, 'lock'); }
     } else { g.lockTime = Math.max(0, g.lockTime - dt * 2); g.locked = false; }
     if (input.firePressed && g.locked && g.ammo[key] > 0) {
@@ -264,6 +278,85 @@ function updatePlayerWeapons(g, input, dt) {
     g.laserHeat += dt * (w.heatRate + w.coolRate);
     if (g.laserHeat >= 1) { g.overheated = true; emit(g, 'message', { text: 'LASER OVERHEAT' }); }
     if (t && dist < w.range && off < (w.cone * Math.PI) / 180) damageEnemy(g, t, w.dps * dt);
+  }
+}
+
+export const releaseVelocity = (p) => forwardOf(p.quat).multiplyScalar(p.speed);
+
+function dropBomb(g) {
+  const p = g.plane, w = WEAPONS.bomb;
+  g.ammo.bomb--;
+  g.bombCooldown = 0.35;
+  const pos = p.pos.clone().add(V().set(0, -1.8, 0).applyQuaternion(p.quat)), vel = releaseVelocity(p);
+  const hit = impactPoint(pos, vel);
+  // If this one is going to finish a target off, the kill cam can follow it down.
+  const target = hit && g.ground.find((t) => !t.dead && t.def.required && blastDamage(Math.hypot(t.pos.x - hit.x, t.pos.z - hit.z), t.def.radius, w.splash, w.damage) >= t.hp);
+  g.bombs.push({ pos, vel, dir: vel.clone().normalize(), life: 40, fall: hit?.t ?? 40, age: 0, target: target ?? null, stats: {} });
+  emit(g, 'bombdrop');
+}
+
+function damageGround(g, t, amount) {
+  if (t.dead) return;
+  t.hp -= amount;
+  if (t.hp > 0) return;
+  t.dead = true;
+  g.score += t.def.score;
+  g.kills++;
+  emit(g, 'explosion', { pos: V().set(t.pos.x, t.pos.y + 6, t.pos.z), big: true });
+  emit(g, 'message', { text: `${t.def.name} DESTROYED` });
+}
+
+function updateBombs(g, dt) {
+  const w = WEAPONS.bomb, p = g.plane;
+  for (const b of g.bombs) {
+    b.age += dt;
+    b.vel.y -= BOMB_GRAVITY * dt;
+    b.pos.addScaledVector(b.vel, dt);
+    b.dir.copy(b.vel).normalize();
+    if (g.killcam && !g.cam && b.target && !b.target.dead && b.fall - b.age < 1.6 && g.time - g.lastCam > 6) {
+      g.cam = { m: b, at: V().copy(b.target.pos), t: 0, hit: null };
+    }
+    if (b.pos.y > heightAt(b.pos.x, b.pos.z)) continue;
+    b.life = 0;
+    emit(g, 'explosion', { pos: b.pos.clone(), big: true });
+    for (const t of g.ground) {
+      const d = blastDamage(Math.hypot(t.pos.x - b.pos.x, t.pos.z - b.pos.z), t.def.radius, w.splash, w.damage);
+      if (d > 0) damageGround(g, t, d);
+    }
+    if (p.pos.distanceTo(b.pos) < 70) damagePlayer(g, 30, 'Caught in your own bomb blast');
+  }
+  g.bombs = g.bombs.filter((b) => b.life > 0);
+}
+
+/** SAM radars need to see you; AAA sprays anything close. */
+function updateDefences(g, dt) {
+  const p = g.plane;
+  for (const t of g.ground) {
+    if (t.dead || !t.def.range) continue;
+    t.cooldown -= dt;
+    const eye = { x: t.pos.x, y: t.pos.y + 14, z: t.pos.z };
+    const dist = Math.hypot(p.pos.x - eye.x, p.pos.y - eye.y, p.pos.z - eye.z);
+    const inReach = !p.onGround && dist < t.def.range && p.pos.y - heightAt(p.pos.x, p.pos.z) > t.def.floor;
+    const sees = inReach && lineOfSight(eye, p.pos);
+    if (t.type === 'sam') {
+      t.trackT = sees && t.missiles > 0 && t.cooldown <= 0 ? t.trackT + dt : Math.max(0, t.trackT - dt * 2);
+      if (t.trackT >= t.def.track * (g.kit.ecm ? 2 : 1)) {
+        t.trackT = 0;
+        t.missiles--;
+        t.cooldown = 9;
+        const from = V().set(eye.x, eye.y, eye.z);
+        const dir = p.pos.clone().sub(from).normalize().add(V().set(0, 0.5, 0)).normalize();
+        launch(g, from, dir, { speed: 400, turn: 1.0, damage: 38, life: 17 }, null, true);
+        g.missiles.at(-1).site = t;
+        emit(g, 'message', { text: 'SAM LAUNCH' });
+      }
+    } else if (sees && t.cooldown <= 0) {
+      t.cooldown = 0.16;
+      const flight = dist / 1000;
+      const lead = forwardOf(p.quat).multiplyScalar(p.speed * flight * 0.8).add(p.pos).sub(V().set(eye.x, eye.y, eye.z)).normalize();
+      lead.add(V().set(rand(-.045, .045), rand(-.045, .045), rand(-.045, .045))).normalize();
+      g.shots.push({ pos: V().set(eye.x, eye.y, eye.z), vel: lead.multiplyScalar(1000), life: 2, hostile: true, damage: 1.6 });
+    }
   }
 }
 
@@ -334,7 +427,8 @@ export function threats(g) {
     const x = p.pos.x + f.x * p.speed * ahead, z = p.pos.z + f.z * p.speed * ahead;
     pullUp = p.pos.y + p.vspeed * ahead < heightAt(x, z) + FLIGHT.gearHeight;
   }
-  return { incoming, locking: g.enemies.some((e) => e.lockT > 0), pullUp };
+  const sam = g.ground.some((t) => !t.dead && t.trackT > 0);
+  return { incoming, locking: sam || g.enemies.some((e) => e.lockT > 0), sam, pullUp };
 }
 
 // True if the segment a->b passes within r of point c (stops fast rounds tunnelling).
@@ -353,6 +447,10 @@ function updateProjectiles(g, dt) {
     if (s.hostile) {
       if (segmentHits(prev, s.pos, p.pos, 9)) { damagePlayer(g, s.damage, 'Shot down by cannon fire'); s.life = 0; }
     } else {
+      for (const t of g.ground) {
+        if (!t.dead && segmentHits(prev, s.pos, V().set(t.pos.x, t.pos.y + 6, t.pos.z), t.def.radius)) { damageGround(g, t, s.damage); emit(g, 'spark', { pos: s.pos.clone() }); s.life = 0; break; }
+      }
+      if (s.life > 0 && s.pos.y < heightAt(s.pos.x, s.pos.z)) { s.life = 0; emit(g, 'spark', { pos: s.pos.clone() }); }
       for (const e of g.enemies) {
         if (!e.dead && segmentHits(prev, s.pos, e.pos, s.radius * e.def.size)) { damageEnemy(g, e, s.damage); emit(g, 'spark', { pos: e.pos.clone() }); s.life = 0; break; }
       }
@@ -368,6 +466,11 @@ function updateProjectiles(g, dt) {
       emit(g, 'explosion', { pos: m.pos.clone() });
       emit(g, 'message', { text: `TOWED DECOY HIT (${g.towed} LEFT)` });
       continue;
+    }
+    // A missile from a SAM site goes blind if the hills come between it and the radar.
+    if (m.site && !m.jammed && (m.site.dead || !lineOfSight({ x: m.site.pos.x, y: m.site.pos.y + 14, z: m.site.pos.z }, p.pos))) {
+      m.jammed = true;
+      emit(g, 'message', { text: m.site.dead ? 'SAM RADAR DOWN' : 'MASKED: MISSILE LOST' });
     }
     const goal = m.jammed ? null : m.decoy ? m.decoy.pos : m.hostile ? p.pos : m.target?.pos;
     if (goal) {
@@ -431,7 +534,8 @@ export function objectiveText(g) {
   if (g.round.goal) {
     return g.maxAlt < g.round.goal.alt ? `CLIMB TO ${g.round.goal.alt} m` : `STAY AIRBORNE ${Math.max(0, Math.ceil(g.round.goal.time - g.airTime))} s`;
   }
-  return `HOSTILES LEFT: ${g.enemies.length + g.queue.length}`;
+  const air = g.enemies.length + g.queue.length, targets = g.ground.filter((t) => t.def.required && !t.dead).length;
+  return g.ground.length ? `TARGETS: ${targets}   HOSTILES: ${air}` : `HOSTILES LEFT: ${air}`;
 }
 
 export function stepGame(g, input, dt) {
@@ -474,7 +578,7 @@ export function stepGame(g, input, dt) {
   if (!p.onGround) {
     g.airTime += dt;
     g.maxAlt = Math.max(g.maxAlt, p.pos.y);
-    if (p.pos.y > 25 && p.gear && p.speed > 160) { p.gear = false; emit(g, 'message', { text: 'GEAR AUTO-RETRACTED' }); }
+    if (p.pos.y > 25 && p.gear && p.speed > 160 && !p.fail.gear) { p.gear = false; emit(g, 'message', { text: 'GEAR AUTO-RETRACTED' }); }
   }
 
   if (g.phase === 'objective') {
@@ -482,11 +586,11 @@ export function stepGame(g, input, dt) {
       if (g.maxAlt >= g.round.goal.alt && g.airTime >= g.round.goal.time) g.phase = 'return';
     } else {
       g.spawnTimer -= dt;
-      if (g.queue.length && g.enemies.length < 3 && g.spawnTimer <= 0 && p.pos.y > FLIGHT.gearHeight + 250) {
+      if (g.queue.length && g.enemies.length < 3 && g.spawnTimer <= 0 && (p.pos.y > FLIGHT.gearHeight + 250 || g.airTime > 45)) {
         spawn(g);
         g.spawnTimer = g.enemies.length < 2 ? 5 : 12;
       }
-      if (!g.queue.length && !g.enemies.length) g.phase = 'return';
+      if (!g.queue.length && !g.enemies.length && !g.ground.some((t) => t.def.required && !t.dead)) g.phase = 'return';
     }
     if (g.phase === 'return') {
       g.missiles = g.missiles.filter((m) => !m.hostile);
@@ -499,8 +603,17 @@ export function stepGame(g, input, dt) {
   if (g.kit.repair && p.hp < 60) p.hp = Math.min(60, p.hp + 1.2 * dt);
   if (!g.dying) updatePlayerWeapons(g, input, dt);
   for (const e of g.enemies) updateEnemy(g, e, dt);
+  updateDefences(g, dt);
+  updateBombs(g, dt);
   updateProjectiles(g, dt);
   updateCam(g, dt);
+  // Damage control patches one failed system every half minute.
+  if (g.kit.repair && Object.keys(p.fail).length && (g.repairT += dt) > 30) {
+    const fixed = Object.keys(p.fail)[0];
+    delete p.fail[fixed];
+    g.repairT = 0;
+    emit(g, 'message', { text: `REPAIRED: ${FAILURES[fixed]}` });
+  }
 
   if (p.onGround && p.speed < 3 && !p.cat && !g.dying) {
     if (g.phase === 'return') {

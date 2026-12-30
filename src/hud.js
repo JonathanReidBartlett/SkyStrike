@@ -2,7 +2,9 @@
 import * as THREE from 'three';
 import { WEAPONS, FLIGHT } from './config.js';
 import { attitude, forwardOf, mach } from './flight.js';
-import { objectiveText, currentWeapon, threats, deckState } from './game.js';
+import { objectiveText, currentWeapon, threats, deckState, releaseVelocity } from './game.js';
+import { impactPoint } from './ground.js';
+import { FAILURES } from './damage.js';
 import { LANDING, CARRIER, toLanding, deckY } from './bases.js';
 
 const GREEN = '#53ff9a', AMBER = '#ffc247', RED = '#ff5148';
@@ -87,6 +89,7 @@ export function createHud(canvas) {
     ctx.fillStyle = 'rgba(4,20,12,.82)';
     ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
     circle(x, y, R); circle(x, y, R / 2, 'rgba(83,255,154,.35)', 1);
+    if (g.plane.fail.radar && Math.floor(g.time * 3) % 5 < 4) { text('RADAR OUT', x, y, 12, AMBER); return; }
     const sweep = (g.time * 2.5) % (Math.PI * 2);
     line([[x, y], [x + Math.sin(sweep) * R, y - Math.cos(sweep) * R]], 'rgba(83,255,154,.5)', 1);
     const p = g.plane.pos, c = Math.cos(att.heading), s = Math.sin(att.heading);
@@ -104,6 +107,11 @@ export function createHud(canvas) {
       ctx.fillStyle = RED; ctx.fillRect(ex - big, ey - big, big * 2, big * 2);
       if (e === g.target) circle(ex, ey, big + 3, '#fff', 1);
       text(e.pos.y > p.y + 150 ? '▲' : e.pos.y < p.y - 150 ? '▼' : '', ex + 9, ey, 8, RED);
+    }
+    for (const t of g.ground) {
+      if (t.dead) continue;
+      const [tx, ty] = map(t.pos), r = 4;
+      line([[tx, ty - r], [tx + r, ty], [tx, ty + r], [tx - r, ty], [tx, ty - r]], t.def.required ? AMBER : RED, 1.5);
     }
     for (const m of g.missiles) if (m.hostile) { const [mx, my] = map(m.pos); circle(mx, my, 3, AMBER); }
     line([[x, y - 7], [x + 5, y + 5], [x - 5, y + 5], [x, y - 7]]);
@@ -132,6 +140,32 @@ export function createHud(canvas) {
       : Math.abs(off) > Math.max(16, d * 0.05) ? (off > 0 ? 'COME LEFT' : 'COME RIGHT')
       : p.speed > 130 ? 'FAST - EASE OFF' : p.speed < 92 ? 'SLOW - POWER' : 'ON GLIDESLOPE';
     text(call, W / 2, H * 0.74, 14, call === 'ON GLIDESLOPE' ? GREEN : AMBER);
+  }
+
+  /** Surface targets, and the bomb pipper showing where a release now would land. */
+  function strike(g, camera) {
+    const p = g.plane;
+    for (const t of g.ground) {
+      if (t.dead) continue;
+      const s = project(v.set(t.pos.x, t.pos.y + 10, t.pos.z).clone(), camera);
+      const d = Math.hypot(t.pos.x - p.pos.x, t.pos.z - p.pos.z);
+      if (s.behind || s.x < 10 || s.x > W - 10 || s.y < 10 || s.y > H - 10 || d > 14000) continue;
+      const color = t.def.required ? AMBER : RED, r = 9;
+      line([[s.x, s.y - r], [s.x + r, s.y], [s.x, s.y + r], [s.x - r, s.y], [s.x, s.y - r]], color, 2);
+      if (d < 7000) text(`${t.def.name} ${(d / 1000).toFixed(1)}`, s.x, s.y - 18, 10, color);
+    }
+    if (currentWeapon(g) !== 'bomb' || p.onGround || !g.ammo.bomb) return;
+    const hit = impactPoint(p.pos, releaseVelocity(p));
+    if (!hit) return;
+    const s = project(v.set(hit.x, hit.y, hit.z).clone(), camera);
+    if (s.behind) return;
+    const on = g.ground.some((t) => !t.dead && Math.hypot(t.pos.x - hit.x, t.pos.z - hit.z) < t.def.radius + 30);
+    const color = on ? RED : GREEN, y = Math.min(H - 30, s.y);
+    const nose = project(p.pos.clone().addScaledVector(forwardOf(p.quat), 1200), camera);
+    line([[nose.x, nose.y + 16], [s.x, y - 12]], color, 1);
+    circle(s.x, y, 12, color, 2);
+    circle(s.x, y, 2, color, 2);
+    if (on) text('RELEASE', s.x, y + 24, 13, RED);
   }
 
   function targeting(g, camera) {
@@ -173,9 +207,9 @@ export function createHud(canvas) {
 
   function warnings(g) {
     const p = g.plane, list = [];
-    const { incoming, locking, pullUp } = threats(g);
+    const { incoming, locking, sam, pullUp } = threats(g);
     if (g.dying) list.push([keys ? 'EJECT! PRESS E' : 'EJECT! EJECT!', RED, true]);
-    if (locking && !incoming.length) list.push(['ENEMY LOCKING - BREAK!', AMBER, true]);
+    if (locking && !incoming.length) list.push([sam ? 'SAM TRACKING - GET BEHIND A HILL' : 'ENEMY LOCKING - BREAK!', AMBER, true]);
     if (incoming.length) list.push([`MISSILE ${(Math.min(...incoming.map((m) => m.pos.distanceTo(p.pos))) / 1000).toFixed(1)} km - ${keys ? 'PRESS X' : 'FLARE!'}`, RED, true]);
     else if (g.enemies.some((e) => e.def.gun && e.pos.distanceTo(p.pos) < 1200 && e.dir.angleTo(v.copy(p.pos).sub(e.pos)) < 0.25)) list.push(['BANDIT ON YOU - BREAK!', AMBER, true]);
     if (!p.onGround && p.stalled) list.push(['STALL - ADD POWER', RED, true]);
@@ -205,6 +239,7 @@ export function createHud(canvas) {
       return;
     }
     targeting(g, camera);
+    strike(g, camera);
     if (view === 0) { cockpit(att); gearLamps(p); }
 
     const compact = H < 500;
@@ -239,6 +274,7 @@ export function createHud(canvas) {
     text(`FLARES ${g.flares}${extra.keys ? ' [X]' : ''}   GEAR ${moving ? 'MOVING' : p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
     text(`${g.round.drill ? 'DRILL' : `R${g.round.n}`}  SCORE ${g.score}  TIME ${Math.floor(g.airTime)}s`, 12, 84, 11, '#fff', 'left');
     if (p.tanks && !p.onGround && p.ext <= 0) text(keys ? 'PRESS R TO DROP TANKS' : 'TAP TANKS TO DROP', W / 2, H * 0.74, 13, AMBER);
+    Object.keys(p.fail).forEach((k, i) => text(FAILURES[k], W - 12, 68 + i * 15 + (W < 620 ? 120 : 0), 11, AMBER, 'right'));
     if (g.kit.towed) text(`TOWED DECOY ${g.towed}`, 12, 100, 11, '#fff', 'left');
     if (p.cat === 'ready') text('FULL THROTTLE TO LAUNCH', W / 2, H * 0.3, 15, p.catT > 0 ? AMBER : '#fff');
     else if (p.onGround && g.phase === 'takeoff' && p.surface === 'land') {

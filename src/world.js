@@ -1,12 +1,13 @@
 // Three.js scene: terrain, runway, jets, effects and weather.
 import * as THREE from 'three';
 import { RUNWAY } from './config.js';
-import { heightAt, getTheme } from './terrain.js';
+import { heightAt, getTheme, padKey } from './terrain.js';
 import { forwardOf } from './flight.js';
 import { makeJet, makeTank, animateJet } from './jet.js';
 import { createFx } from './fx.js';
 import { mach } from './flight.js';
 import { makeCarrier } from './carrier.js';
+import { makeGroundTarget } from './targets.js';
 import { fromLanding, LANDING, CARRIER } from './bases.js';
 
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
@@ -52,8 +53,9 @@ export function createWorld(canvas) {
   // Terrain and scenery are rebuilt whenever the round's theme changes.
   let land = null, landTheme = null;
   function buildLandscape(theme) {
-    if (theme === landTheme) return;
-    landTheme = theme;
+    const key = theme.label + padKey();
+    if (key === landTheme) return;
+    landTheme = key;
     if (land) {
       scene.remove(land);
       land.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
@@ -88,6 +90,7 @@ export function createWorld(canvas) {
       const h = heightAt(x, z);
       if (theme.water && h < 2 && !(Math.abs(x) < 450 && Math.abs(z) < 2300)) continue;
       if (h > 480) continue;
+      if (game0?.ground.some((t) => Math.hypot(t.pos.x - x, t.pos.z - z) < 90)) continue;
       spots.push([x, h, z]);
     }
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), tint = new THREE.Color();
@@ -174,7 +177,7 @@ export function createWorld(canvas) {
   scene.add(player);
 
   // Pools keyed by the game objects they represent
-  const tankMeshes = new Map(), wreckMeshes = new Map(), enemyMeshes = new Map(), missileMeshes = new Map(), decoyMeshes = new Map();
+  const targetMeshes = new Map(), bombMeshes = new Map(), tankMeshes = new Map(), wreckMeshes = new Map(), enemyMeshes = new Map(), missileMeshes = new Map(), decoyMeshes = new Map();
   const tracerGeo = new THREE.BoxGeometry(0.5, 0.5, 16);
   const tracers = Array.from({ length: 160 }, () => { const m = new THREE.Mesh(tracerGeo, glow(0xffe066)); m.visible = false; scene.add(m); return m; });
   const missileGeo = new THREE.CylinderGeometry(0.28, 0.28, 4.6, 8).rotateX(Math.PI / 2);
@@ -213,6 +216,7 @@ export function createWorld(canvas) {
     scene.add(m);
     particles.push({ m, life, max: life, vel, grow });
   };
+  const bombGeo = new THREE.CylinderGeometry(0.35, 0.2, 2.6, 8).rotateX(Math.PI / 2);
   const laser = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1, 6).rotateX(Math.PI / 2), glow(0x4dfcff, 0.85));
   scene.add(laser);
 
@@ -295,6 +299,24 @@ export function createWorld(canvas) {
       m.quaternion.copy(t.quat);
       m.rotateX(-t.age * 2.5); // tumble away
     });
+    sync(targetMeshes, game.ground, (t) => makeGroundTarget(t.type), (t, m) => {
+      m.position.set(t.pos.x, t.pos.y, t.pos.z);
+      m.userData.alive.visible = !t.dead;
+      m.userData.wreck.visible = t.dead;
+      if (m.userData.spin && !t.dead) m.userData.spin.rotation.y += dt * 1.5;
+      if (t.dead && Math.random() < 0.12) puffAt(tmp.set(t.pos.x, t.pos.y + 4, t.pos.z), 0x1d1d1d, 7, 4, new THREE.Vector3(3, 14, 0), 5);
+    });
+    sync(bombMeshes, game.bombs, () => new THREE.Mesh(bombGeo, glow(0x3d4a35)), (b, m) => {
+      m.position.copy(b.pos);
+      m.lookAt(tmp.copy(b.pos).add(b.dir));
+    });
+    // A damaged jet trails smoke
+    if ((p.fail.engine || p.hp < 45) && !p.onGround && !game.eject && Math.random() < 0.5) {
+      puffAt(tmp.set(1.1, -0.2, 9).applyQuaternion(p.quat).add(p.pos), p.fail.engine ? 0x222222 : 0x777777, 1.4, 1.2, new THREE.Vector3(), 4);
+    }
+    if (p.fail.leak && !p.onGround && !game.eject && Math.random() < 0.6) {
+      puffAt(tmp.set(-2, -0.4, 4).applyQuaternion(p.quat).add(p.pos), 0xcfe6ff, 0.6, 0.7, new THREE.Vector3(), 2);
+    }
     sync(missileMeshes, game.missiles, (mi) => makeMissile(mi.hostile), (mi, m) => {
       m.position.copy(mi.pos);
       m.lookAt(tmp.copy(mi.pos).add(mi.dir));

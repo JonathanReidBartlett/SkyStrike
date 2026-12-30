@@ -84,7 +84,7 @@ function brief(n) {
   $('btitle').textContent = r.drill ? r.name : `Round ${n}: ${r.name}`;
   $('btext').textContent = r.brief;
   const place = (k) => (k === 'carrier' ? 'carrier' : 'airfield');
-  $('binfo').textContent = `Launch: ${place(r.from)}  |  Recover: ${place(r.to)}  |  ${THEMES[r.theme].label}  |  ${WEATHER[r.weather].label}  |  Fuel ${r.fuel}%  |  Hostiles ${r.enemies.length}  |  Target time ${shop.parTime(r)} s`;
+  $('binfo').textContent = `Launch: ${place(r.from)}  |  Recover: ${place(r.to)}  |  ${THEMES[r.theme].label}  |  ${WEATHER[r.weather].label}  |  Fuel ${r.fuel}%  |  Hostiles ${r.enemies.length}${r.ground ? `  |  Ground targets ${r.ground.length}` : ''}  |  Target time ${shop.parTime(r)} s`;
   drawLoadout();
   show('briefing');
 }
@@ -190,7 +190,11 @@ function action(a) {
   if (a === 'flare') dropFlares(game);
   if (a === 'tanks') jettisonTanks(game);
   if (a === 'hook') toggleHook(game);
-  if (a === 'gear' && !game.plane.onGround) game.plane.gear = !game.plane.gear;
+  if (a === 'gear' && !game.plane.onGround) {
+    const p = game.plane;
+    if (p.fail.gear && p.gear) hud.say('GEAR IS LOCKED DOWN');
+    else { p.gear = !p.gear; if (p.fail.gear) hud.say('EMERGENCY GEAR EXTENSION'); }
+  }
   if (a === 'auto' && game.phase === 'return') {
     auto = auto ? null : {};
     if (!auto) hud.say('MANUAL CONTROL');

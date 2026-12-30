@@ -19,6 +19,7 @@ export const WEAPONS = {
   viper:  { name: 'VIPER', kind: 'missile', ammo: 2, speed: 480, turn: 3.4, range: 2200, cone: 45, lock: 0.6, damage: 100, life: 7, flareproof: true },
   radar:  { name: 'LONGBOW', kind: 'missile', ammo: 2, speed: 700, turn: 1.3, range: 9000, cone: 18, lock: 2.0, damage: 190, life: 16 },
   swarm:  { name: 'SWARM', kind: 'missile', ammo: 2, speed: 430, turn: 2.6, range: 3500, cone: 35, lock: 0.8, damage: 45, life: 8, count: 6 },
+  bomb:   { name: 'MK-82 BOMBS', kind: 'bomb', ammo: 8, damage: 240, splash: 55 },
   laser:  { name: 'LANCE LASER', kind: 'beam', ammo: Infinity, range: 2200, cone: 4, dps: 90, heatRate: 0.34, coolRate: 0.22 },
 };
 
@@ -47,8 +48,12 @@ const ROUNDS = [
   R('Target Practice', 'One lightly armed drone. Shoot it down and bring the jet home.', { enemies: ['drone'], theme: 'desert' }),
   R('First Contact', 'A hostile fighter with guns and one missile.', { enemies: ['fighter'], theme: 'islands', from: 'carrier', to: 'carrier' }),
   R('Crosswind', 'Two hostiles with missiles. Watch the warning and drop flares.', { enemies: ['fighter', 'striker'], weather: 'breezy', theme: 'arctic' }),
+  R('Hammer Down', 'Strike mission. Destroy the radar station and both fuel depots. Select bombs with Q and put the pipper on the target.',
+    { enemies: ['fighter'], theme: 'mesa', ground: [['radar', 2600, -7200], ['depot', 3100, -7700], ['depot', 2900, -8100], ['aaa', 2400, -7600]] }),
   R('Into the Murk', 'Three bandits in haze. Trust the radar.', { enemies: ['fighter', 'fighter', 'striker'], weather: 'fog', fuel: 90, theme: 'fjord', from: 'carrier' }),
   R('Last Light', 'Dusk intercept against a strike flight.', { enemies: ['fighter', 'striker', 'striker'], weather: 'dusk', fuel: 80, theme: 'mesa' }),
+  R('SAM Alley', 'Two missile sites guard a command bunker. Stay low and put hills between you and their radar.',
+    { enemies: ['striker'], theme: 'autumn', ground: [['bunker', 3400, -8600], ['radar', 3900, -8200], ['sam', 2400, -8000], ['sam', 4600, -9200], ['aaa', 3200, -8300]] }),
   R('Night Watch', 'Night fight with less fuel.', { enemies: ['fighter', 'striker', 'striker', 'drone'], weather: 'night', fuel: 75, theme: 'ocean', from: 'carrier', to: 'carrier' }),
   R('Ace in the Rain', 'An ace leads this flight.', { enemies: ['striker', 'fighter', 'ace', 'fighter'], weather: 'rain', fuel: 70, theme: 'islands', to: 'carrier' }),
   R('Thunderhead', 'Heavy turbulence, two aces, limited fuel.', { enemies: ['striker', 'ace', 'striker', 'ace', 'fighter'], weather: 'storm', fuel: 65, theme: 'volcanic' }),
@@ -59,6 +64,8 @@ const ROUNDS = [
 export const DRILLS = {
   cq: R('Carrier Qualification', 'Catapult off the deck, circle round, then trap: gear and hook down, follow the meatball.',
     { drill: true, goal: { alt: 250, time: 8 }, theme: 'ocean', from: 'carrier', to: 'carrier', label: 'Carrier quals' }),
+  strike: R('Strike Range', 'Bomb the targets. Watch the SAM site: hills hide you from it.',
+    { drill: true, theme: 'mesa', label: 'Strike range', ground: [['depot', 2400, -6900], ['radar', 2900, -7600], ['aaa', 2500, -7800], ['sam', 4200, -8600]] }),
   nq: R('Night Traps', 'The same pattern at night with a moving deck.',
     { drill: true, goal: { alt: 250, time: 8 }, theme: 'ocean', weather: 'night', from: 'carrier', to: 'carrier', label: 'Night traps' }),
 };
