@@ -336,7 +336,8 @@ export function createHud(canvas) {
     }
     text(`V/S ${Math.round(p.vspeed)}`, rx, ly + 21, 11);
     if (!p.onGround) text(`G ${pull.toFixed(1)}`, rx, ly + 35, 11, pull > 6.5 ? AMBER : GREEN);
-    text(`THR ${p.throttle > 0.92 ? 'AB' : Math.round(p.throttle * 100) + '%'}`, lx, ly + 21, 11, p.throttle > 0.92 ? AMBER : GREEN);
+    const ab = p.throttle > 0.92 && !p.spec.noAfterburner;
+      text(`THR ${ab ? 'AB' : Math.round(Math.min(1, p.throttle / 0.92) * (p.spec.noAfterburner ? 100 : 92)) + '%'}`, lx, ly + 21, 11, ab ? AMBER : GREEN);
     text(`M ${mach(p).toFixed(2)}`, lx, ly + 35, 11);
     text(objectiveText(g), W / 2, top, compact || W < 620 ? 13 : 16, '#fff');
 
@@ -358,12 +359,12 @@ export function createHud(canvas) {
     text(`FLARES ${g.flares}${extra.keys ? ' [X]' : ''}   GEAR ${moving ? 'MOVING' : p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
     text(`${g.round.drill ? 'DRILL' : `R${g.round.n}`}  SCORE ${g.score}  TIME ${Math.floor(g.airTime)}s`, 12, 84, 11, '#fff', 'left');
     if (p.tanks && !p.onGround && p.ext <= 0) text(keys ? 'PRESS R TO DROP TANKS' : 'TAP TANKS TO DROP', W / 2, Math.min(H * 0.74, floor - 13), 13, AMBER);
-    Object.keys(p.fail).forEach((k, i) => text(FAILURES[k], W - 12, 68 + i * 15 + (W < 620 ? 120 : 0), 11, AMBER, 'right'));
+    Object.keys(p.fail).forEach((k, i) => text(k === 'engine' && p.spec.engines === 1 ? 'ENGINE DAMAGED' : FAILURES[k], W - 12, 68 + i * 15 + (W < 620 ? 120 : 0), 11, AMBER, 'right'));
     if (g.kit.towed) text(`TOWED DECOY ${g.towed}`, 12, 100, 11, '#fff', 'left');
     if (p.cat === 'ready') text('FULL THROTTLE TO LAUNCH', W / 2, H * 0.3, 15, p.catT > 0 ? AMBER : '#fff');
     else if (p.onGround && g.phase === 'takeoff' && p.surface === 'land') {
-      const rotate = p.speed >= FLIGHT.rotateSpeed;
-      text(rotate ? 'ROTATE - PULL UP' : `ROTATE AT ${Math.round(FLIGHT.rotateSpeed * 1.94)} kt`, W / 2, H * 0.3, 15, rotate ? AMBER : '#fff');
+      const rotate = p.speed >= p.spec.rotate;
+      text(rotate ? 'ROTATE - PULL UP' : `ROTATE AT ${Math.round(p.spec.rotate * 1.94)} kt`, W / 2, H * 0.3, 15, rotate ? AMBER : '#fff');
     }
 
     if (wingUp(g)) text(`${CALLSIGN}: ${ORDERS[g.wing.order]}${g.wing.hp < 60 ? '  (HIT)' : ''}`, 12, g.kit.towed ? 116 : 100, 11, BLUE, 'left');

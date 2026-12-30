@@ -52,7 +52,10 @@ Round ladder, weapons, enemies and weather are all tuned in `src/config.js`.
 - **Strike missions:** select bombs (Q) and release when the pipper is on the target. Missiles can't lock ground targets.
   SAM sites lose you when a hill is in the way.
 - **Battle damage:** engine, fuel, gear, controls and radar can fail. Eject if the jet is lost.
-- **DUKE**, your wingman, joins most rounds from round 4.
+- **DUKE**, your wingman, joins most rounds from round 4. A switch on the briefing takes him or leaves him on any mission with enemies.
+- **Hangar:** six jets (F/A-18E, F-16C, A-10C, F-14D, F-35C, F-22A) with their own speed, braking, turning, toughness,
+  load, radar signature and model. Only the F/A-18E, F-14D and F-35C fly carrier missions. Bought with coins; free to try
+  in practice missions. Figures are in `src/planes.js`.
 - **Refuelling:** put the probe out, match the tanker's speed and fly into the basket.
 - **JACKAL**, a rival ace, runs when hurt and returns better equipped.
 - **Daily challenge:** one setup per date with a standard jet, and a score you can copy and send.
@@ -66,7 +69,7 @@ a heavier jet accelerates and turns up to 12% worse. Items and prices are in `sr
 
 ## Ideas for next versions
 
-- More jets to buy and paint schemes
+- Paint schemes
 - Tilt-to-fly option
 - Anti-ship missions
 - More realistic drag and energy physics

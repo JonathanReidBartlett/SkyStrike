@@ -30,35 +30,36 @@ export const item = (id) => ITEMS.find((i) => i.id === id);
 export const defaultLoadout = () => ({ gun: 'vulcan', items: { heat: 2, flares: 1, tank: 1 } });
 export const starterItems = () => ITEMS.filter((i) => i.price === 0).map((i) => i.id);
 
-export const capacity = (owned) => CAPACITY + (owned.includes('pylons') ? 3 : 0);
-export const loadWeight = (l) => item(l.gun).weight + Object.entries(l.items).reduce((s, [id, q]) => s + item(id).weight * q, 0);
+// `spec` is the jet (planes.js): it sets the weight limit and may have a gun built in.
+export const capacity = (owned, spec) => (spec?.capacity ?? CAPACITY) + (owned.includes('pylons') ? 3 : 0);
+export const loadWeight = (l, spec) => (spec?.gun ? 3 : item(l.gun).weight) + Object.entries(l.items).reduce((s, [id, q]) => s + item(id).weight * q, 0);
 
 /** Drop anything unowned, unknown or over the limit, so a bad save can't break a sortie. */
-export function sanitize(loadout, owned) {
+export function sanitize(loadout, owned, spec) {
   const gun = owned.includes(loadout?.gun) && item(loadout.gun)?.slot === 'gun' ? loadout.gun : 'vulcan';
   const out = { gun, items: {} };
   for (const [id, q] of Object.entries(loadout?.items ?? {})) {
     const it = item(id);
     if (!it || it.slot === 'gun' || it.slot === 'upgrade' || !owned.includes(id)) continue;
     let n = Math.min(Math.max(0, Math.floor(q)), it.max ?? 1);
-    while (n > 0 && loadWeight(out) + it.weight * n > capacity(owned)) n--;
+    while (n > 0 && loadWeight(out, spec) + it.weight * n > capacity(owned, spec)) n--;
     if (n) out.items[id] = n;
   }
   return out;
 }
 
 /** Change the quantity of one item; returns false if the weight or quantity limit forbids it. */
-export function setQuantity(loadout, owned, id, q) {
+export function setQuantity(loadout, owned, id, q, spec) {
   const it = item(id);
   if (it.slot === 'gun') {
-    if (!owned.includes(id) || loadWeight({ ...loadout, gun: id }) > capacity(owned)) return false;
+    if (!owned.includes(id) || loadWeight({ ...loadout, gun: id }, spec) > capacity(owned, spec)) return false;
     loadout.gun = id;
     return true;
   }
   if (!owned.includes(id) || q < 0 || q > (it.max ?? 1)) return false;
   const next = { ...loadout.items, [id]: q };
   if (!q) delete next[id];
-  if (loadWeight({ ...loadout, items: next }) > capacity(owned)) return false;
+  if (loadWeight({ ...loadout, items: next }, spec) > capacity(owned, spec)) return false;
   loadout.items = next;
   return true;
 }
@@ -71,11 +72,18 @@ export function buy(save, id) {
   return true;
 }
 
+export function buyPlane(save, spec) {
+  if (save.planes.includes(spec.id) || save.coins < spec.price) return false;
+  save.coins -= spec.price;
+  save.planes.push(spec.id);
+  return true;
+}
+
 /** Turn a loadout into what the jet actually carries. */
-export function arm(loadout) {
+export function arm(loadout, spec) {
   const weapons = [], ammo = {};
   const add = (key, n) => { weapons.push(key); ammo[key] = n; };
-  const gun = item(loadout.gun);
+  const gun = spec?.gun ? { weapon: 'hammer', ammo: spec.gun.ammo } : item(loadout.gun);
   add(gun.weapon, gun.ammo);
   for (const it of ITEMS) {
     const q = loadout.items[it.id];
@@ -91,7 +99,7 @@ export function arm(loadout) {
     extraFuel: [0, 46, 69][loadout.items.tank ?? 0],
     armor: has('armor'), ecm: has('ecm'), repair: has('repair'), shield: has('shield') ? 60 : 0,
     towed: has('towed') ? 2 : 0,
-    load: loadWeight(loadout),
+    load: loadWeight(loadout, spec),
   };
 }
 

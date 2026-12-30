@@ -1,7 +1,7 @@
 // The scene behind the menus: two Super Hornet style jets cruising over a cloud deck at sunset.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { makeJet, animateJet } from './jet.js';
+import { makeJet, animateJet, jetColor } from './jet.js';
 
 const SPEED = 110;
 const SUN = new THREE.Vector3(0.42, 0.085, 0.9).normalize();
@@ -87,13 +87,23 @@ export function createHero(renderer) {
   fill.position.set(-60, 45, -10); // lights the side we see; the sun rims from behind
   scene.add(sunlight, fill, new THREE.HemisphereLight(0x8fa8e0, 0x80503c, 0.8));
 
-  const fly = (color, scale) => {
-    const j = makeJet(color, scale, 'player');
+  // The title scene shows whichever jet you last chose.
+  const fly = (color, type) => {
+    const j = makeJet(color, 1, 'player', type);
     scene.add(j);
     return j;
   };
-  const lead = fly(0x8d9cad, 1), wing = fly(0x77889c, 1);
-  const state = { gear: 0, throttle: 1, pitch: 0, flaps: 0, tanks: 0, brake: 0, hook: 0 };
+  let lead, wing, shown;
+  function setPlane(type) {
+    if (type === shown) return;
+    if (shown) scene.remove(lead, wing);
+    shown = type;
+    const color = jetColor(type);
+    lead = fly(color, type);
+    wing = fly(new THREE.Color(color).multiplyScalar(0.84).getHex(), type);
+  }
+  setPlane('hornet');
+  const state = { speed: 230, gear: 0, throttle: 1, pitch: 0, flaps: 0, tanks: 0, brake: 0, hook: 0 };
 
   let w = 1, h = 1, t = 0;
   function resize(width, height) {
@@ -123,5 +133,5 @@ export function createHero(renderer) {
     sky.position.copy(camera.position);
     renderer.render(scene, camera);
   }
-  return { render, resize };
+  return { render, resize, setPlane };
 }

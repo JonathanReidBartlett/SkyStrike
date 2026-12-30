@@ -364,13 +364,24 @@ export function createCockpit(ctx) {
     legends(r, ['SA', '', '8KM'], ['', 'MENU', '']);
   }
 
+  // Right half of each jet seen from above, nose to tail; the left half is mirrored.
+  const PLANFORM = {
+    hornet: [[0, 9], [5, 24], [6, 38], [12, 44], [44, 58], [44, 64], [11, 63], [11, 70], [22, 78], [22, 82], [7, 81], [5, 76], [0, 77]],
+    f16: [[0, 9], [3, 22], [5, 34], [10, 46], [33, 60], [33, 64], [9, 65], [8, 71], [19, 77], [19, 81], [5, 79], [3, 82], [0, 82]],
+    a10: [[0, 12], [5, 17], [5, 46], [46, 49], [46, 57], [13, 58], [13, 72], [6, 72], [5, 75], [22, 76], [22, 85], [18, 85], [18, 80], [0, 81]],
+    f14: [[0, 8], [4, 22], [6, 36], [15, 43], [17, 50], [44, 64], [44, 68], [16, 63], [16, 71], [27, 79], [27, 82], [11, 81], [9, 77], [3, 74], [0, 74]],
+    f35c: [[0, 11], [6, 24], [10, 36], [13, 44], [40, 56], [40, 62], [14, 66], [14, 70], [28, 77], [24, 82], [10, 78], [6, 80], [0, 80]],
+    f22: [[0, 9], [5, 22], [10, 38], [12, 43], [43, 58], [43, 63], [15, 68], [14, 71], [27, 78], [18, 84], [9, 77], [5, 80], [0, 75]],
+  };
+
   /** The stores page: the jet from above with what hangs on each station. */
   function stores(g) {
     const r = screen(L.right), p = g.plane, x = r.x + r.w / 2, u = r.w / 100;
     const at = (dx, dy) => [x + dx * u, r.y + dy * u * (r.h / r.w)];
     const size = Math.max(6.5, r.w * 0.082);
-    fillPoly(ctx, [[0, 9], [5, 24], [6, 38], [12, 44], [44, 58], [44, 64], [11, 63], [11, 70], [22, 78], [22, 82], [7, 81], [5, 76], [0, 77],
-      [-5, 76], [-7, 81], [-22, 82], [-22, 78], [-11, 70], [-11, 63], [-44, 64], [-44, 58], [-12, 44], [-6, 38], [-5, 24]].map(([a, b]) => at(a, b)), 'rgba(83,255,154,.09)', DIM, 1);
+    const half = PLANFORM[p.spec.id] ?? PLANFORM.hornet;
+    const outline = [...half, ...half.slice(1, -1).reverse().map(([a, b]) => [-a, b])];
+    fillPoly(ctx, outline.map(([a, b]) => at(a, b)), 'rgba(83,255,154,.09)', DIM, 1);
     path(ctx, [at(0, 20), at(0, 70)], 'rgba(83,255,154,.25)', 1);
     const key = g.weapons[g.weapon];
     const station = (dx, dy, text, on) => {
@@ -400,26 +411,28 @@ export function createCockpit(ctx) {
     legends(r, ['STRS', '', 'ARM'], [`FLR ${g.flares}`, '', g.towed ? `DCY ${g.towed}` : 'MENU']);
   }
 
-  /** Engine and fuel display for the two F414s: round RPM gauges, figures and fuel in pounds. */
+  /** Engine and fuel display: a round RPM gauge per engine, figures and fuel in pounds. */
   function engines(g) {
     const r = screen(L.efd, false), p = g.plane;
     const size = Math.max(6.5, r.w * 0.082), R = r.w * 0.15;
-    const rpm = p.fuel > 0 ? 62 + p.throttle * 37 : 0, ab = p.throttle > 0.92;
-    for (const [cx, dead] of [[r.x + r.w * 0.2, false], [r.x + r.w * 0.8, p.fail.engine]]) {
+    const rpm = p.fuel > 0 ? 62 + p.throttle * 37 : 0, ab = p.throttle > 0.92 && !p.spec.noAfterburner;
+    const twin = p.spec.engines > 1;
+    for (const [cx, dead] of twin ? [[r.x + r.w * 0.2, false], [r.x + r.w * 0.8, p.fail.engine]] : [[r.x + r.w * 0.2, p.fail.engine]]) {
       const value = dead ? 0 : rpm, cy = r.y + R + 3, from = Math.PI * 0.75;
       ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(cx, cy, R, from, from + Math.PI * 1.5); ctx.strokeStyle = 'rgba(83,255,154,.22)'; ctx.stroke();
       ctx.beginPath(); ctx.arc(cx, cy, R, from, from + Math.PI * 1.5 * (value / 100)); ctx.strokeStyle = dead ? RED : ab ? AMBER : GREEN; ctx.stroke();
       label(ctx, dead ? 'OUT' : String(Math.round(value)), cx, cy, size, dead ? RED : '#fff');
     }
-    label(ctx, 'RPM', r.x + r.w / 2, r.y + R + 3, size, DIM);
+    label(ctx, 'RPM', r.x + r.w * (twin ? 0.5 : 0.65), r.y + R + 3, size, DIM);
     const nozzle = ab ? 70 : p.throttle < 0.2 ? 55 : 10;
     const rows = [['TEMP', Math.round(320 + rpm * 5)], ['FF', Math.round(p.throttle * (ab ? 480 : 110)) * 100], ['NOZ', nozzle]];
     rows.forEach(([name, value], i) => {
       const y = r.y + 2 * R + 11 + i * (size + 1.5);
       label(ctx, name, r.x + r.w / 2, y, size, DIM);
-      label(ctx, String(value), r.x + 2, y, size, GREEN, 'left');
-      label(ctx, p.fail.engine ? '--' : String(value), r.x + r.w - 2, y, size, p.fail.engine ? RED : GREEN, 'right');
+      const shown = (dead) => (dead ? '--' : String(value));
+      label(ctx, shown(!twin && p.fail.engine), r.x + 2, y, size, !twin && p.fail.engine ? RED : GREEN, 'left');
+      if (twin) label(ctx, shown(p.fail.engine), r.x + r.w - 2, y, size, p.fail.engine ? RED : GREEN, 'right');
     });
     const pounds = (v) => String(Math.round(v * 144) * 1); // a full internal load is about 14,400 lb
     const gauge = (name, value, total, y, color) => {

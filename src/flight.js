@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FLIGHT, G, RUNWAY } from './config.js';
 import { heightAt, getTheme } from './terrain.js';
 import { LEAK_RATE } from './damage.js';
+import { PLANES } from './planes.js';
 import { CARRIER, LANDING, CATAPULT, toLanding, deckY, onDeck, hitsIsland, startOf } from './bases.js';
 
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
@@ -9,10 +10,10 @@ const tq = new THREE.Quaternion();
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const forwardOf = (q, out = new THREE.Vector3()) => out.set(0, 0, -1).applyQuaternion(q);
 
-export function createPlane(fuel = 100, from = 'land') {
+export function createPlane(fuel = 100, from = 'land', spec = PLANES[0]) {
   const s = startOf(from);
   return {
-    pos: new THREE.Vector3(s.x, s.y, s.z),
+    spec, pos: new THREE.Vector3(s.x, s.y, s.z),
     surface: from, cat: from === 'carrier' ? 'ready' : null, catT: 0, trap: null, hook: false,
     quat: new THREE.Quaternion(),
     speed: 0, throttle: 0, fuel, hp: 100, perf: 1, fail: {}, tanks: 0, ext: 0,
@@ -42,7 +43,8 @@ export const onRunway = (pos) => Math.abs(pos.x) <= RUNWAY.halfWidth && Math.abs
  */
 export function stepPlane(p, input, dt, env = {}) {
   p.throttle = p.fuel > 0 ? clamp(input.throttle, 0, p.fail.engine ? 0.92 : 1) : 0;
-  const ab = p.throttle > 0.92;
+  const spec = p.spec;
+  const ab = p.throttle > 0.92 && !spec.noAfterburner;
   p.stick = { pitch: input.pitch, roll: input.roll, brake: !!input.brake };
   // 2.2 s to travel; without hydraulics the gear free-falls slowly
   p.gearPos = clamp(p.gearPos + (p.gear ? dt : -dt) / (p.fail.gear ? 6 : 2.2), 0, 1);
@@ -50,8 +52,8 @@ export function stepPlane(p, input, dt, env = {}) {
   p.fuel = Math.max(0, p.fuel - burn - (p.fail.leak && !p.onGround ? LEAK_RATE * dt : 0));
   p.ext = Math.max(0, p.ext - burn); // external tanks are drained first
   const perf = p.perf * (1 - FLIGHT.tankPenalty * p.tanks);
-  const thrust = (ab ? FLIGHT.abThrust : (p.throttle / 0.92) * FLIGHT.milThrust) * perf * (p.fail.engine ? 0.7 : 1);
-  const drag = FLIGHT.drag * (1 + FLIGHT.tankDrag * p.tanks) * p.speed * p.speed + (p.gear ? 0.0001 * p.speed * p.speed : 0) + (input.brake ? FLIGHT.airbrake : 0);
+  const thrust = (ab ? spec.abThrust : Math.min(1, p.throttle / 0.92) * spec.milThrust) * perf * (p.fail.engine ? 0.7 : 1);
+  const drag = spec.drag * (1 + FLIGHT.tankDrag * p.tanks) * p.speed * p.speed + (p.gear ? 0.0001 * p.speed * p.speed : 0) + (input.brake ? spec.airbrake : 0);
   const fwd = forwardOf(p.quat);
   // env.deck is set when the mission has a carrier: {t, sea}
   const deckAt = (z) => deckY(z, env.deck.t, env.deck.sea) + FLIGHT.gearHeight;
@@ -97,7 +99,7 @@ export function stepPlane(p, input, dt, env = {}) {
     p.quat.premultiply(tq.setFromAxisAngle(Y, steer * dt));
     const { heading, pitch } = attitude(p);
     let np = pitch;
-    if (p.speed > FLIGHT.rotateSpeed && input.pitch > 0.1) np = Math.min(0.26, pitch + input.pitch * 0.35 * dt);
+    if (p.speed > spec.rotate && input.pitch > 0.1) np = Math.min(0.26, pitch + input.pitch * 0.35 * dt);
     else np = Math.max(0, pitch - 0.4 * dt);
     p.quat.setFromEuler(new THREE.Euler(np, -heading, 0, 'YXZ'));
     forwardOf(p.quat, fwd);
@@ -106,7 +108,7 @@ export function stepPlane(p, input, dt, env = {}) {
     p.vspeed = 0;
     if (p.surface === 'carrier') { // rolling along the deck after a missed wire
       p.pos.y = deckAt(p.pos.z);
-      if (!onDeck(p.pos) || (np > 0.07 && p.speed > FLIGHT.rotateSpeed)) {
+      if (!onDeck(p.pos) || (np > 0.07 && p.speed > spec.rotate)) {
         p.onGround = false;
         p.pos.y += 0.6;
         return 'takeoff';
@@ -115,7 +117,7 @@ export function stepPlane(p, input, dt, env = {}) {
     }
     p.pos.y = FLIGHT.gearHeight;
     if (!onRunway(p.pos) && p.speed > 30) return { crash: 'Ran off the runway' };
-    if (np > 0.07 && p.speed > FLIGHT.rotateSpeed) {
+    if (np > 0.07 && p.speed > spec.rotate) {
       p.onGround = false;
       p.pos.y += 0.6;
       return 'takeoff';
@@ -124,18 +126,20 @@ export function stepPlane(p, input, dt, env = {}) {
   }
 
   p.speed = clamp(p.speed + (thrust - drag - G * 0.75 * fwd.y) * dt, 0, 420);
-  const authority = clamp((p.speed - 30) / 90, 0.15, 1) * perf * (p.fail.controls ? 0.65 : 1);
-  p.quat.multiply(tq.setFromAxisAngle(X, input.pitch * FLIGHT.pitchRate * authority * dt));
-  p.quat.multiply(tq.setFromAxisAngle(Z, -input.roll * FLIGHT.rollRate * authority * dt));
+  // a jet that stalls slower also keeps its controls slower
+  const low = spec.stall / PLANES[0].stall;
+  const authority = clamp((p.speed - 30 * low) / (90 * low), 0.15, 1) * perf * (p.fail.controls ? 0.65 : 1);
+  p.quat.multiply(tq.setFromAxisAngle(X, input.pitch * FLIGHT.pitchRate * spec.pitch * authority * dt));
+  p.quat.multiply(tq.setFromAxisAngle(Z, -input.roll * FLIGHT.rollRate * spec.roll * authority * dt));
 
   const att = attitude(p);
   // Banking turns the jet, so the stick alone is enough to steer on a phone.
-  p.quat.premultiply(tq.setFromAxisAngle(Y, -Math.sin(att.bank) * Math.min(0.42, 55 / Math.max(p.speed, 60)) * dt));
+  p.quat.premultiply(tq.setFromAxisAngle(Y, -Math.sin(att.bank) * Math.min(0.42, 55 / Math.max(p.speed, 60)) * spec.pitch * dt));
   // Gentle self-leveling when the stick is released.
   if (Math.abs(input.roll) < 0.08 && Math.abs(att.pitch) < 1.2) {
     p.quat.multiply(tq.setFromAxisAngle(Z, clamp(att.bank, -1, 1) * 1.6 * dt));
   }
-  p.stalled = p.speed < FLIGHT.stallSpeed;
+  p.stalled = p.speed < spec.stall;
   if (p.stalled) p.quat.multiply(tq.setFromAxisAngle(X, -(att.pitch > -0.6 ? 0.55 : 0) * dt));
   if (env.turb) {
     p.quat.multiply(tq.setFromAxisAngle(Z, (Math.random() - 0.5) * env.turb * 1.6 * dt));
@@ -144,7 +148,7 @@ export function stepPlane(p, input, dt, env = {}) {
   p.quat.normalize();
 
   forwardOf(p.quat, fwd);
-  const sink = p.speed < FLIGHT.stallSpeed * 1.2 ? (FLIGHT.stallSpeed * 1.2 - p.speed) * 0.55 : 0;
+  const sink = p.speed < spec.stall * 1.2 ? (spec.stall * 1.2 - p.speed) * 0.55 : 0;
   const prevY = p.pos.y;
   p.pos.addScaledVector(fwd, p.speed * dt);
   p.pos.y -= sink * dt;

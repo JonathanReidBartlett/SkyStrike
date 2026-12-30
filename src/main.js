@@ -13,7 +13,9 @@ import * as shop from './arsenal.js';
 import { SHORT } from './cockpit.js';
 import { skyFor } from './skies.js';
 import { createHero } from './hero.js';
-import { itemPicture, hostilePicture, targetPicture, chart, patch } from './art.js';
+import { itemPicture, hostilePicture, targetPicture, planePicture, chart, patch } from './art.js';
+import { PLANES, planeById, planeFor, needsCarrier, figures } from './planes.js';
+import { FLIGHT } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'skystrike-save-v1';
@@ -27,6 +29,12 @@ if (!save.tanksIssued) {
   save.tanksIssued = true;
 }
 save.loadout = shop.sanitize(save.loadout, save.owned);
+// Each jet remembers its own stores, since they lift different weights.
+save.planes ??= ['hornet'];
+save.plane ??= 'hornet';
+save.loadouts ??= {};
+save.loadouts.hornet ??= save.loadout;
+save.wingman ??= null; // null: as the mission was planned
 const hasKeyboard = !matchMedia('(pointer: coarse)').matches;
 const persist = () => { try { localStorage.setItem(SAVE, JSON.stringify(save)); } catch {} };
 
@@ -43,6 +51,19 @@ const input = createInput(action, save);
 const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, local
 let shareText = '';
 let game = null, view = 0, paused = false, auto = null, selected = save.unlocked, endTimer = 0, ejectArmed = 0;
+let trial = null; // a jet on a free test flight in practice
+
+/** The jet that will fly the mission on the briefing screen. */
+function chosenPlane(r) {
+  if (r.daily) return PLANES[0]; // everyone flies the daily in the same jet
+  const want = r.drill && trial ? trial : save.plane;
+  return planeFor(want, r);
+}
+function loadoutFor(spec) {
+  const l = save.loadouts[spec.id] ?? structuredClone(save.loadout);
+  return (save.loadouts[spec.id] = shop.sanitize(l, save.owned, spec));
+}
+const wingmanOn = (r) => r.enemies.length > 0 && (save.wingman ?? !!r.wingman);
 
 function resize() {
   world.resize(innerWidth, innerHeight);
@@ -83,6 +104,7 @@ function menu() {
   const day = today();
   $('daily').onclick = () => brief(`daily:${day}`);
   $('dailyinfo').textContent = save.daily?.date === day ? `Your best today: ${save.daily.best}` : 'Not flown today';
+  hero.setPlane(save.plane);
   if (dressed) dressMenu();
   show('menu');
 }
@@ -121,13 +143,13 @@ function missions() {
 }
 
 function brief(n) {
+  if (n !== selected) trial = null;
   selected = n;
   // Drop the finished mission, or the frame loop would put its result screen back up.
   stand();
   const r = getRound(n);
   $('btitle').textContent = r.drill ? r.name : `${n}. ${r.name}`;
   $('btext').textContent = r.brief
-    + (r.wingman ? ` ${CALLSIGN} flies on your wing: F changes his orders.` : '')
     + (r.rival ? ' JACKAL has been sighted in this area.' : '')
     + (r.tanker && !r.dryTanks && !r.airstart ? ' A tanker is on station: V for the probe.' : '');
   // Everyone flies the daily with the same jet.
@@ -151,9 +173,77 @@ function brief(n) {
   $('bfoes').replaceChildren(
     ...[...tally(r.enemies)].map(([k, q]) => foe(hostilePicture(k, ENEMIES[k]), titleCase(ENEMIES[k].name), q)),
     ...[...tally((r.ground ?? []).map((g) => g[0]))].map(([k, q]) => foe(targetPicture(k), NAMES[k], q)));
+  $('wingrow').hidden = !r.enemies.length;
+  $('wingon').checked = wingmanOn(r);
+  $('wingnote').textContent = `He flies beside you and takes your orders${hasKeyboard ? ' (press F in flight)' : ''}. Off means you fight alone.`;
+  drawHangar();
   if (!r.daily) drawLoadout();
+  hero.setPlane(chosenPlane(r).id);
   show('briefing');
 }
+
+// Stat bars compare a jet against the best in the hangar.
+const STATS = [
+  ['Top speed', (f) => f.top, (f) => `${f.top} kt`],
+  ['200 to 350 kt', (f) => 1 / f.accel, (f) => `${f.accel.toFixed(1)} s`],
+  ['Braking to 200 kt', (f) => 1 / f.brake, (f) => `${f.brake.toFixed(1)} s`],
+  ['Full circle', (f) => 1 / f.turnTime, (f) => `${f.turnTime.toFixed(1)} s`],
+  ['Turn radius', (f) => 1 / f.turnRadius, (f) => `${Math.round(f.turnRadius)} m`],
+  ['Toughness', (f) => f.armor, (f) => `${Math.round(f.armor * 100)}%`],
+  ['Weapon load', (f) => f.load, (f) => `${f.load}`],
+  ['Radar can lock you at', (f) => 1 / f.lockKm, (f) => `${f.lockKm.toFixed(1)} km`],
+];
+const FIGURES = new Map(PLANES.map((p) => [p.id, figures(p, FLIGHT.pitchRate)]));
+const BEST = STATS.map(([, score]) => Math.max(...[...FIGURES.values()].map(score)));
+
+/** A jet's card: what it is, how it compares, and where it can go. */
+function planeSheet(spec) {
+  const d = el('div', 'sheetjet'), f = FIGURES.get(spec.id), words = el('div', 'txt'), stats = el('ul', 'stats');
+  d.appendChild(Object.assign(el('img'), { src: planePicture(spec.id), alt: spec.name }));
+  words.append(el('h4', '', spec.name), el('p', 'note', spec.about),
+    el('p', 'note', `${spec.carrier ? 'Flies from land and carriers' : 'Flies from airfields only'}. ${spec.engines === 1 ? 'One engine' : 'Two engines'}.`));
+  STATS.forEach(([name, score, show_], i) => {
+    const li = el('li'), bar = el('span', 'bar_');
+    bar.appendChild(el('i')).style.width = `${Math.max(8, (score(f) / BEST[i]) * 100)}%`;
+    li.append(el('span', '', name), bar, el('b', '', show_(f)));
+    stats.appendChild(li);
+  });
+  d.append(words, stats);
+  return d;
+}
+
+function drawHangar() {
+  const r = getRound(selected), flying = chosenPlane(r), box = $('jets');
+  $('hangar').hidden = !!r.daily;
+  if (r.daily) return;
+  const scroll = $('briefing').scrollTop, across = box.scrollLeft;
+  box.replaceChildren(...PLANES.map((p) => {
+    const have = save.planes.includes(p.id), barred = needsCarrier(r) && !p.carrier;
+    const b = el('button', `jet${p === flying ? ' on' : ''}`);
+    b.disabled = barred;
+    b.setAttribute('aria-pressed', p === flying);
+    b.appendChild(Object.assign(el('img'), { src: planePicture(p.id), alt: '' }));
+    b.append(el('b', '', p.short), el('small', '', barred ? 'No carrier landings' : have ? (p === flying ? 'Flying this one' : 'In your hangar') : r.drill ? 'Free test flight' : `${p.price} coins`));
+    b.onclick = () => { viewing = p.id; if (have) { save.plane = p.id; trial = null; persist(); } else if (r.drill) trial = p.id; refit(); };
+    return b;
+  }));
+  // Show the details of the one last tapped, which may be one still for sale.
+  const look = viewing && !(needsCarrier(r) && !planeById(viewing).carrier) ? planeById(viewing) : flying;
+  const sheet = planeSheet(look);
+  if (!save.planes.includes(look.id)) {
+    const row = el('div', 'offer'), short = look.price - save.coins;
+    press(row, short > 0 ? `${look.price} coins, ${short} short` : `Buy for ${look.price}`, short <= 0, () => {
+      if (shop.buyPlane(save, look)) { save.plane = look.id; trial = null; persist(); coinsText(); refit(); }
+    }, 'buy');
+    row.appendChild(el('span', 'note', look === flying ? 'You are test flying it in practice.' : `You will fly the ${flying.short} until you buy it.`));
+    sheet.querySelector('.txt').appendChild(row);
+  }
+  $('jetinfo').replaceChildren(sheet);
+  $('briefing').scrollTop = scroll;
+  box.scrollLeft = across;
+}
+let viewing = null;
+function refit() { drawHangar(); drawLoadout(); hero.setPlane(chosenPlane(getRound(selected)).id); }
 
 const SLOTS = [['gun', 'Gun', 'Guns'], ['weapon', 'Missiles and energy weapons', 'Missiles and energy weapons'], ['defense', 'Defense', 'Defense'], ['support', 'Support', 'Support'], ['upgrade', 'Upgrades', 'Upgrades']];
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' });
@@ -173,17 +263,23 @@ function press(parent, label, enabled, run, cls, name) {
 }
 
 function drawLoadout() {
-  const box = $('loadout'), l = save.loadout, max = shop.capacity(save.owned), used = shop.loadWeight(l);
+  const spec = chosenPlane(getRound(selected));
+  const box = $('loadout'), l = loadoutFor(spec), max = shop.capacity(save.owned, spec), used = shop.loadWeight(l, spec);
   const scroll = $('briefing').scrollTop;
   box.replaceChildren();
   $('weightfill').style.width = `calc(${(used / max) * 100}% - 2px)`;
   $('weightfill').style.setProperty('--notch', `${($('weight').clientWidth || 300) / max}px`);
   $('weighttext').textContent = `Weight ${used} of ${max}`;
-  const change = (id, q) => () => { shop.setQuantity(l, save.owned, id, q); persist(); drawLoadout(); };
-  const fits = (id, q) => shop.setQuantity(structuredClone(l), save.owned, id, q);
+  const change = (id, q) => () => { shop.setQuantity(l, save.owned, id, q, spec); persist(); drawLoadout(); };
+  const fits = (id, q) => shop.setQuantity(structuredClone(l), save.owned, id, q, spec);
   for (const [slot, label] of SLOTS) {
     const owned = shop.ITEMS.filter((i) => i.slot === slot && slot !== 'upgrade' && save.owned.includes(i.id));
     if (!owned.length) continue;
+    if (slot === 'gun' && spec.gun) {
+      box.appendChild(el('h3', '', 'Gun'));
+      box.appendChild(kit({ id: 'hammer', name: 'GAU-8 30 mm' }, `Built in: ${spec.gun.ammo} rounds. Weight 3.`, true).c);
+      continue;
+    }
     box.appendChild(el('h3', '', slot === 'gun' ? 'Gun (pick one)' : label));
     for (const it of owned) {
       const q = slot === 'gun' ? +(l.gun === it.id) : l.items[it.id] ?? 0;
@@ -213,6 +309,16 @@ function drawStore() {
   const box = $('shop'), scroll = $('store').scrollTop;
   box.replaceChildren();
   $('storecoins').textContent = save.coins;
+  box.appendChild(el('h3', '', 'Jets'));
+  for (const p of PLANES) {
+    const card = planeSheet(p), row = el('div', 'offer'), short = p.price - save.coins;
+    if (save.planes.includes(p.id)) row.appendChild(el('span', 'owned', 'In your hangar'));
+    else press(row, short > 0 ? `${p.price} coins, ${short} short` : `Buy for ${p.price}`, short <= 0, () => {
+      if (shop.buyPlane(save, p)) { save.plane = p.id; persist(); drawStore(); }
+    }, 'buy');
+    card.querySelector('.txt').appendChild(row);
+    box.appendChild(card);
+  }
   for (const [slot, , label] of SLOTS) {
     box.appendChild(el('h3', '', label));
     for (const it of shop.ITEMS.filter((i) => i.slot === slot)) {
@@ -240,7 +346,8 @@ function closeStore() {
 function start() {
   audio.start();
   const daily = String(selected).startsWith('daily:');
-  game = createGame(selected, daily ? shop.defaultLoadout() : save.loadout, { rival: { ...save.rival } });
+  const r = getRound(selected), spec = chosenPlane(r);
+  game = createGame(selected, daily ? shop.defaultLoadout() : loadoutFor(spec), { rival: { ...save.rival }, plane: spec.id, wingman: wingmanOn(r) });
   game.killcam = save.killcam;
   ejectArmed = 0;
   paused = false; auto = null; endTimer = 0;
@@ -249,7 +356,8 @@ function start() {
   hud.reset();
   show(null);
   $('autobtn').hidden = true;
-  hud.say(game.round.name.toUpperCase());
+  $('throttle').classList.toggle('noab', !!game.spec.noAfterburner);
+  hud.say(game.wing ? `${game.round.name.toUpperCase()}: ${CALLSIGN} IS WITH YOU` : game.round.name.toUpperCase());
   // Best-effort full screen and landscape on phones.
   if (matchMedia('(pointer: coarse)').matches) {
     document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
@@ -324,7 +432,7 @@ function finish() {
     save.daily = { date: day, best };
     persist();
     $('rtext').textContent = `Daily score ${score}. Best today ${best}.`;
-    shareText = `Sky Strike daily ${day}: ${score} points. ${game.kills} kills, ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} in the air, hull ${Math.round(game.plane.hp)}%.`;
+    shareText = `Sky Strike daily ${day}: ${score} points. ${game.kills} kills, ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} in the air, hull ${Math.round(game.plane.hp)}%${game.wing ? '' : ', flown solo'}.`;
   }
   if (game.rivalResult) $('rtext').textContent += game.rivalResult === 'escaped' ? ' JACKAL escaped. He will be back, with more.' : ' You shot down JACKAL.';
   $('share').hidden = !shareText;
@@ -341,6 +449,7 @@ $('share').onclick = () => {
   navigator.clipboard?.writeText(shareText).then(() => { $('share').textContent = 'Copied'; }).catch(() => {});
 };
 $('fly').onclick = start;
+$('wingon').onchange = (e) => { save.wingman = e.target.checked; persist(); };
 $('back').onclick = () => (String(selected).startsWith('daily:') ? menu() : missions());
 $('openmissions').onclick = missions;
 $('openhelp').onclick = () => { stand(); $('invert').checked = save.invert; $('killcam').checked = save.killcam; show('help'); };

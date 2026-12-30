@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { makeJet, makeTank, animateJet } from './jet.js';
+import { makeJet, makeTank, animateJet, jetColor } from './jet.js';
 import { makeGroundTarget } from './targets.js';
 import { missileGeometry, missileMaterial } from './missile.js';
 import { THEMES, setTheme, heightAt } from './terrain.js';
@@ -186,8 +186,8 @@ function toolkit() {
   return g;
 }
 
-function parkedJet(color = 0x8d9cad, livery = 'player', scale = 1) {
-  const j = makeJet(color, scale, livery);
+function parkedJet(color = 0x8d9cad, livery = 'player', scale = 1, type = 'hornet') {
+  const j = makeJet(color, scale, livery, type);
   animateJet(j, { gear: 0, throttle: 0, roll: 0, pitch: 0, flaps: 0, tanks: 0, brake: 0, hook: 0 }, 1);
   for (const g of j.userData.surfaces.glows) g.visible = false;
   return j;
@@ -303,6 +303,7 @@ const safely = (make) => { try { return make(); } catch { return ''; } };
 
 export const itemPicture = (id) => once(`item:${id}`, () => safely(() => photograph(ITEMS[id][0](), ITEMS[id][1], 420, 240)));
 export const hostilePicture = (type, def) => once(`foe:${type}`, () => safely(() => photograph(parkedJet(def.color, 'enemy'), [0.9, 0.75, -0.75], 300, 170)));
+export const planePicture = (type) => once(`plane:${type}`, () => safely(() => photograph(parkedJet(jetColor(type), 'player', 1, type), [0.9, 0.7, -0.8], 420, 240)));
 export const targetPicture = (type) => once(`ground:${type}`, () => safely(() => {
   const g = makeGroundTarget(type);
   g.userData.wreck.visible = false;

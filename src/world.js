@@ -4,7 +4,7 @@ import { RUNWAY } from './config.js';
 import { heightAt, getTheme } from './terrain.js';
 import { createLandscape } from './landscape.js';
 import { forwardOf } from './flight.js';
-import { makeJet, makeTank, animateJet, BOMB_STATIONS } from './jet.js';
+import { makeJet, makeTank, animateJet, bombStations, jetColor } from './jet.js';
 import { createFx } from './fx.js';
 import { mach } from './flight.js';
 import { makeCarrier } from './carrier.js';
@@ -91,8 +91,19 @@ export function createWorld(canvas) {
   scene.add(rain);
   const seeds = Array.from({ length: 900 }, () => new THREE.Vector3(Math.random() * 120 - 60, Math.random() * 80 - 40, Math.random() * 120 - 60));
 
-  const player = makeJet(0x8d9cad, 1, 'player');
-  scene.add(player);
+  // One model per jet type, built the first time it flies: yours, and the wingman's in a darker coat.
+  const squadron = new Map();
+  const jetsFor = (type) => {
+    let pair = squadron.get(type);
+    if (!pair) {
+      const color = jetColor(type);
+      pair = [makeJet(color, 1, 'player', type), makeJet(new THREE.Color(color).multiplyScalar(0.84).getHex(), 1, 'player', type)];
+      for (const j of pair) { j.visible = false; scene.add(j); }
+      squadron.set(type, pair);
+    }
+    return pair;
+  };
+  let [player, wingJet] = jetsFor('hornet');
 
   // Pools keyed by the game objects they represent
   const targetMeshes = new Map(), bombMeshes = new Map(), tankMeshes = new Map(), wreckMeshes = new Map(), enemyMeshes = new Map(), missileMeshes = new Map(), decoyMeshes = new Map();
@@ -120,7 +131,6 @@ export function createWorld(canvas) {
   }
 
   // Wingman, tanker and the player's refuelling probe
-  const wingJet = makeJet(0x77889c, 1, 'player');
   const tankerModel = makeTankerModel();
   const probe = new THREE.Group();
   const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 3.4, 8).rotateX(Math.PI / 2), mat(0x565f6b));
@@ -129,8 +139,8 @@ export function createWorld(canvas) {
   tip.position.set(1.3, 0.7, -7.5);
   boom.rotation.y = -0.09;
   probe.add(boom, tip);
-  wingJet.visible = tankerModel.visible = false;
-  scene.add(wingJet, tankerModel, probe); // the probe is separate so you see it from the cockpit too
+  tankerModel.visible = false;
+  scene.add(tankerModel, probe); // the probe is separate so you see it from the cockpit too
 
   const fx = createFx(scene);
   let weather = null, flash = 0, game0 = null;
@@ -153,11 +163,15 @@ export function createWorld(canvas) {
     landscape.update(getTheme(), game, weather);
     if (game !== game0) { game0 = game; fx.reset(); particles.clear(); combat.clear(); }
     const p = game.plane;
+    if (player.userData.type !== p.spec.id) {
+      player.visible = wingJet.visible = false;
+      [player, wingJet] = jetsFor(p.spec.id);
+    }
     player.position.copy(p.pos);
     player.quaternion.copy(p.quat);
     player.visible = (view !== 0 || !!game.cam || !!game.eject) && !game.jetGone && (game.phase !== 'failed' || game.ejected);
     animateJet(player, {
-      pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos, tanks: p.tanks, hook: p.hook, bombs: game.weapons.includes('bomb') ? game.ammo.bomb : undefined,
+      pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos, speed: p.speed, tanks: p.tanks, hook: p.hook, bombs: game.weapons.includes('bomb') ? game.ammo.bomb : undefined,
       flaps: p.gearPos > 0.5 && p.speed < 160 ? 1 : p.speed < 95 ? 0.6 : 0,
     }, dt);
     const homing = game.phase === 'return' && !p.onGround;
@@ -180,7 +194,7 @@ export function createWorld(canvas) {
       const w = game.wing;
       wingJet.position.copy(w.pos);
       wingJet.lookAt(tmp.copy(w.pos).sub(w.dir));
-      animateJet(wingJet, { throttle: w.target ? 1 : 0.7, roll: 0, pitch: 0, gear: 0, tanks: 0, flaps: 0 }, dt);
+      animateJet(wingJet, { speed: w.speed, throttle: w.target ? 1 : 0.7, roll: 0, pitch: 0, gear: 0, tanks: 0, flaps: 0 }, dt);
       if (w.hp < 80 && Math.random() < 0.4) puffAt(w.pos, 0x444444, 2, 1, new THREE.Vector3(), 4);
     }
     tankerModel.visible = !!game.tanker;
@@ -273,7 +287,7 @@ export function createWorld(canvas) {
       const m = new THREE.Mesh(missileGeometry('bomb'), missileMaterial());
       m.scale.setScalar(1.4);
       // It is seen leaving the rack it hung on, then settles onto the path the game computes.
-      m.userData.from = new THREE.Vector3(...BOMB_STATIONS[b.station]).sub(release).applyQuaternion(player.quaternion);
+      m.userData.from = new THREE.Vector3(...bombStations(player.userData.type)[b.station]).sub(release).applyQuaternion(player.quaternion);
       return m;
     }, (b, m) => {
       m.position.copy(b.pos).addScaledVector(m.userData.from, Math.max(0, 1 - b.age));

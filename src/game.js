@@ -1,7 +1,8 @@
 // Mission rules, enemy AI and weapons. No DOM access, so it runs headless in tests.
 import * as THREE from 'three';
 import { ENEMIES, WEAPONS, WEATHER, getRound, FLIGHT } from './config.js';
-import { arm, defaultLoadout, CAPACITY } from './arsenal.js';
+import { arm, defaultLoadout } from './arsenal.js';
+import { planeFor, radarReach, LOCK_RANGE } from './planes.js';
 import { setTheme, setPads } from './terrain.js';
 import { createPlane, stepPlane, forwardOf, mach } from './flight.js';
 import { heightAt } from './terrain.js';
@@ -20,11 +21,12 @@ export function createGame(n, loadout = defaultLoadout(), opts = {}) {
   const round = getRound(n);
   setTheme(round.theme);
   setPads((round.ground ?? []).map(([, x, z]) => [x, z]));
-  const kit = arm(loadout);
-  const plane = createPlane(round.fuel + kit.extraFuel, round.from);
+  const spec = planeFor(opts.plane, round);
+  const kit = arm(loadout, spec);
+  const plane = createPlane(round.fuel + kit.extraFuel, round.from, spec);
   plane.tanks = kit.tanks;
   plane.ext = kit.extraFuel;
-  plane.perf = 1 - 0.12 * Math.min(1, kit.load / (CAPACITY + 3)); // heavier jets are slower
+  plane.perf = 1 - 0.12 * Math.min(1, kit.load / (spec.capacity + 3)); // heavier jets are slower
   if (round.dryTanks) { plane.fuel = round.fuel; plane.ext = 0; }
   const tanker = round.tanker ? createTanker() : null;
   if (round.airstart) { // already airborne, a little way behind the basket
@@ -35,9 +37,9 @@ export function createGame(n, loadout = defaultLoadout(), opts = {}) {
   const queue = [...round.enemies];
   if (round.rival) queue.splice(1, 0, 'rival');
   const weapons = [...kit.weapons], ammo = { ...kit.ammo };
-  if (round.ground) { weapons.push('bomb'); ammo.bomb = WEAPONS.bomb.ammo; } // issued for strike missions
+  if (round.ground) { weapons.push('bomb'); ammo.bomb = spec.bombs; } // issued for strike missions
   return {
-    wing: round.wingman ? createWingman() : null, tanker, contact: false, taken: 0, bounceT: 0,
+    spec, wing: (opts.wingman ?? round.wingman) ? createWingman() : null, tanker, contact: false, taken: 0, bounceT: 0,
     rival: opts.rival ?? newRival(), rivalResult: null,
     ground: (round.ground ?? []).map((t, i) => makeTarget(t, i + 1)), bombs: [], bombCooldown: 0, repairT: 0,
     round, weather: WEATHER[round.weather], plane, kit, towed: kit.towed, shield: kit.shield, sinceHit: 99,
@@ -119,6 +121,7 @@ function damageEnemy(g, e, amount, by) {
 
 function damagePlayer(g, amount, by) {
   if (finished(g) || g.dying || g.phase === 'ejected') return;
+  amount /= g.spec.tough;
   if (g.kit.armor) amount *= 0.65;
   g.sinceHit = 0;
   const soaked = Math.min(g.shield, amount);
@@ -126,7 +129,7 @@ function damagePlayer(g, amount, by) {
   const before = g.plane.hp;
   g.plane.hp -= amount - soaked;
   emit(g, soaked ? 'shield' : 'hit');
-  for (const k of breakSystems(g.plane, before, g.plane.hp)) emit(g, 'message', { text: FAILURES[k] });
+  for (const k of breakSystems(g.plane, before, g.plane.hp)) emit(g, 'message', { text: k === 'engine' && g.spec.engines === 1 ? 'ENGINE DAMAGED' : FAILURES[k] });
   if (g.plane.hp <= 0) {
     // The jet is going down: a few seconds to eject before it blows up.
     g.plane.hp = 0;
@@ -155,10 +158,9 @@ export function jettisonTanks(g) {
   const p = g.plane;
   if (!p.tanks || p.onGround || finished(g)) return false;
   const fwd = forwardOf(p.quat);
-  const stations = [[-3.5, -0.8], [3.5, -0.8], [0, -1.1]].slice(0, p.tanks > 1 ? 3 : 2);
-  for (const [x, y] of stations) {
+  for (const [x, y, z] of g.spec.tanks.slice(0, p.tanks > 1 ? 3 : 2)) {
     g.dropped.push({
-      pos: V().set(x, y, 1.2).applyQuaternion(p.quat).add(p.pos), quat: p.quat.clone(), age: 0,
+      pos: V().set(x, y, z).applyQuaternion(p.quat).add(p.pos), quat: p.quat.clone(), age: 0,
       vel: fwd.clone().multiplyScalar(p.speed * 0.9).add(V().set(x * 1.5, -8, 0).applyQuaternion(p.quat)),
     });
   }
@@ -357,16 +359,18 @@ function updateBombs(g, dt) {
 /** SAM radars need to see you; AAA sprays anything close. */
 function updateDefences(g, dt) {
   const p = g.plane;
+  const reach = radarReach(g.spec, p.tanks);
   for (const t of g.ground) {
     if (t.dead || !t.def.range) continue;
     t.cooldown -= dt;
     const eye = { x: t.pos.x, y: t.pos.y + 14, z: t.pos.z };
     const dist = Math.hypot(p.pos.x - eye.x, p.pos.y - eye.y, p.pos.z - eye.z);
-    const inReach = !p.onGround && dist < t.def.range && p.pos.y - heightAt(p.pos.x, p.pos.z) > t.def.floor;
+    // guns are aimed by eye; missile radar struggles with a stealthy jet
+    const inReach = !p.onGround && dist < t.def.range * (t.type === 'sam' ? reach : 1) && p.pos.y - heightAt(p.pos.x, p.pos.z) > t.def.floor;
     const sees = inReach && lineOfSight(eye, p.pos);
     if (t.type === 'sam') {
       t.trackT = sees && t.missiles > 0 && t.cooldown <= 0 ? t.trackT + dt : Math.max(0, t.trackT - dt * 2);
-      if (t.trackT >= t.def.track * (g.kit.ecm ? 2 : 1)) {
+      if (t.trackT >= (t.def.track * (g.kit.ecm ? 2 : 1)) / reach) {
         t.trackT = 0;
         t.missiles--;
         t.cooldown = 9;
@@ -441,10 +445,11 @@ function updateEnemy(g, e, dt) {
     g.shots.push({ pos: e.pos.clone(), vel: dir.multiplyScalar(1000), life: 1.7, hostile: true, damage: def.gunDamage });
   }
   const incoming = g.missiles.filter((m) => m.hostile).length;
+  const reach = radarReach(g.spec, p.tanks);
   // An enemy has to hold its lock before it can fire, which gives the player time to break it.
-  if (!onWing && e.missiles > 0 && e.missileCd <= 0 && dist > 700 && dist < 4500 && aim < 0.5 && incoming < 2) {
+  if (!onWing && e.missiles > 0 && e.missileCd <= 0 && dist > 700 && dist < LOCK_RANGE * reach && aim < 0.5 && incoming < 2) {
     e.lockT += dt;
-    if (e.lockT >= LOCK_TIME * (g.kit.ecm ? 2 : 1)) {
+    if (e.lockT >= (LOCK_TIME * (g.kit.ecm ? 2 : 1)) / reach) {
       e.lockT = 0;
       e.missiles--;
       e.missileCd = rand(7, 11);
