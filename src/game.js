@@ -225,7 +225,7 @@ function updateCam(g, dt) {
     if (t && !t.dead) c.at.copy(t.pos);
     if (t?.dead || c.m.life <= 0) c.hit = 0;
   } else c.hit += dt;
-  if ((c.hit !== null && c.hit > (t?.dead ? 0.9 : 0.3)) || c.t > 4) skipCam(g);
+  if ((c.hit !== null && c.hit > (t?.dead ? 1.3 : 0.3)) || c.t > 5) skipCam(g);
 }
 
 function wantsCam(g, m) {

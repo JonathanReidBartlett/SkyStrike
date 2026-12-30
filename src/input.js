@@ -1,7 +1,9 @@
 // Touch stick, throttle, buttons and keyboard, merged into one input object.
+import { createStick } from './stick3d.js';
+
 export function createInput(onAction, settings) {
   const keys = new Set();
-  const stick = document.getElementById('stick'), knob = document.getElementById('knob');
+  const stick = document.getElementById('stick'), grip = createStick(document.getElementById('grip3d'));
   const thr = document.getElementById('throttle'), fill = document.getElementById('thrfill');
   const state = { sx: 0, sy: 0, throttle: 0, fire: false, brake: false, firePressed: false };
   let stickId = null, thrId = null;
@@ -18,10 +20,9 @@ export function createInput(onAction, settings) {
     const d = Math.hypot(x, y);
     if (d > 1) { x /= d; y /= d; }
     state.sx = x; state.sy = y;
-    // the grip leans the way it's pushed
-    knob.style.transform = `translate(${x * R * 0.4}px, ${y * R * 0.32}px) rotate(${x * 16}deg) scaleY(${1 - y * 0.08})`;
+    grip.set(x, y); // the grip leans the way it's pushed
   }
-  const releaseStick = () => { stickId = null; state.sx = state.sy = 0; knob.style.transform = ''; };
+  const releaseStick = () => { stickId = null; state.sx = state.sy = 0; grip.set(0, 0); };
   stick.addEventListener('pointerdown', (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); moveStick(e); });
   stick.addEventListener('pointermove', (e) => e.pointerId === stickId && moveStick(e));
   for (const t of ['pointerup', 'pointercancel']) stick.addEventListener(t, releaseStick);
@@ -83,5 +84,6 @@ export function createInput(onAction, settings) {
     },
     reset() { setThrottle(0); releaseStick(); keys.clear(); hold.fire = hold.brake = false; state.firePressed = false; },
     setThrottle,
+    stickLight: grip.light,
   };
 }

@@ -180,6 +180,7 @@ function start() {
   ejectArmed = 0;
   paused = false; auto = null; endTimer = 0;
   input.reset();
+  input.stickLight(game.weather.light);
   hud.reset();
   show(null);
   $('autobtn').hidden = true;
@@ -335,6 +336,7 @@ function frame(now) {
   $('probebtn').hidden = !(game.tanker && !game.plane.onGround);
   $('hookbtn').hidden = !(game.atSea && !game.plane.onGround && (game.phase === 'return' || game.plane.hook));
   world.update(game, view, step);
+  $('controls').classList.toggle('cine', !!game.cam); // clear the screen for the kill cam
   $('ejectbtn').hidden = !(game.dying || (game.plane.hp < 45 || game.plane.fuel < 8) && game.phase !== 'ejected');
   $('tankbtn').hidden = !game.plane.tanks;
   panelLamps();

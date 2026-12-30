@@ -50,12 +50,11 @@
   #controls button::before { content: ""; width: 20px; height: 4px; border-radius: 2px; background: #0c1a12; box-shadow: inset 0 0 1px #000; }
   #controls button.on::before, #controls button:active::before { background: #53ff9a; box-shadow: 0 0 7px #53ff9a; }
   #controls button[data-sub]::after { content: attr(data-sub); font-size: 9px; color: #53ff9a; white-space: nowrap; }
+  #controls.cine > :not([data-action=fire]):not([data-action=pause]) { visibility: hidden; }
   #stick { position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: 14px; width: 136px; height: 136px; border-radius: 50%; border: 6px solid #434c5b; touch-action: none;
-    background: radial-gradient(circle, #05070a 0 20%, transparent 21%), repeating-radial-gradient(circle, rgba(36,42,52,.92) 0 5px, rgba(11,14,19,.92) 8px 11px);
+    background: radial-gradient(circle, rgba(20,24,32,.88) 0 62%, rgba(9,11,16,.92) 100%);
     box-shadow: 0 0 0 2px #0a0c10, inset 0 0 16px #000, inset 0 0 0 2px #737d8d, 0 5px 12px rgba(0,0,0,.6); }
-  #stick::before { content: "\25B2\A\A\25C0 \2003\2003\2003\2003\2003\2003\2003 \25B6\A\A\25BC"; white-space: pre; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; font: 8px/15px system-ui; color: rgba(200,212,230,.4); }
-  #knob { position: absolute; left: calc(50% - 26px); top: calc(50% - 26px); width: 52px; height: 52px; transform-origin: 50% 150%; pointer-events: none; }
-  #knob svg { position: absolute; left: -10px; top: -38px; width: 70px; height: 104px; filter: drop-shadow(0 6px 4px rgba(0,0,0,.6)); }
+  #grip3d { position: absolute; inset: auto auto -2px 50%; width: 136px; height: 172px; margin-left: -68px; pointer-events: none; }
   #throttle { --v: 0; position: fixed; right: max(8px, env(safe-area-inset-right)); bottom: 14px; width: 54px; height: min(190px, 46vh); border-radius: 12px; border: 2px solid #737d8d; overflow: hidden; touch-action: none;
     background: linear-gradient(90deg, transparent 15px, #020304 15px 21px, transparent 21px 33px, #020304 33px 39px, transparent 39px), linear-gradient(90deg, #39414f, #171c25 50%, #39414f);
     box-shadow: 0 0 0 2px #0a0c10, inset 0 0 10px rgba(0,0,0,.8), 0 5px 12px rgba(0,0,0,.6); }
@@ -116,21 +115,7 @@
 <canvas id="hud"></canvas>
 
 <div id="controls" hidden>
-  <div id="stick"><div id="knob"><svg viewBox="0 0 70 104" aria-hidden="true">
-    <defs>
-      <linearGradient id="grip" x1="0" x2="1"><stop offset="0" stop-color="#1b1f26"/><stop offset=".45" stop-color="#596273"/><stop offset="1" stop-color="#12151a"/></linearGradient>
-      <radialGradient id="redcap" cx=".35" cy=".3"><stop offset="0" stop-color="#ffb0a0"/><stop offset=".5" stop-color="#d8281c"/><stop offset="1" stop-color="#6d0f09"/></radialGradient>
-    </defs>
-    <ellipse cx="35" cy="93" rx="23" ry="9" fill="#0b0d11" stroke="#596273"/>
-    <path d="M27 72h17l3 20q-11 6-23 0z" fill="url(#grip)" stroke="#05070a"/>
-    <path d="M25 76C19 62 19 46 21 32C22 17 30 9 43 9C55 9 59 20 56 30C54 38 47 38 47 46L46 76Q35 81 25 76Z" fill="url(#grip)" stroke="#05070a" stroke-width="1.5"/>
-    <path d="M23 50q12 4 23 1M24 59q11 4 22 1M25 68q10 4 21 1" stroke="#05070a" stroke-width="2" fill="none" opacity=".7"/>
-    <path d="M21 34q-10 3-8 15l6-3q-1-7 4-9z" fill="#c2281c" stroke="#05070a"/>
-    <circle cx="36" cy="19" r="7" fill="#0b0d11"/><circle cx="36" cy="19" r="4.5" fill="#dfe5ee"/><path d="M36 15v8M32 19h8" stroke="#596273" stroke-width="1.3"/>
-    <circle cx="49" cy="22" r="6" fill="#0b0d11"/><circle cx="49" cy="22" r="4.5" fill="url(#redcap)"/>
-    <circle cx="29" cy="31" r="5" fill="#0b0d11"/><circle cx="29" cy="31" r="2.6" fill="#8c96a5"/>
-    <circle cx="28" cy="72" r="3" fill="#e3b928" stroke="#05070a"/>
-  </svg></div></div>
+  <div id="stick"><canvas id="grip3d" aria-hidden="true"></canvas></div>
   <div id="throttle"><div id="thrfill"></div><div id="thrgrip"><b></b><b></b></div></div>
   <button class="fire" data-action="fire">FIRE</button>
   <button id="flarebtn" data-action="flare">FLARE</button>

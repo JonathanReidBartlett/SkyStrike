@@ -14,6 +14,9 @@ import { makeTankerModel } from './tankerModel.js';
 import { wingUp } from './wingman.js';
 import { createSky } from './sky.js';
 import { skyFor } from './skies.js';
+import { createParticles, DOT } from './particles.js';
+import { createCombatFx } from './combatfx.js';
+import { makeFlyingMissile, kindOf } from './missile.js';
 
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 const glow = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, fog: false });
@@ -95,42 +98,13 @@ export function createWorld(canvas) {
   const targetMeshes = new Map(), bombMeshes = new Map(), tankMeshes = new Map(), wreckMeshes = new Map(), enemyMeshes = new Map(), missileMeshes = new Map(), decoyMeshes = new Map();
   const tracerGeo = new THREE.BoxGeometry(0.5, 0.5, 16);
   const tracers = Array.from({ length: 160 }, () => { const m = new THREE.Mesh(tracerGeo, glow(0xffe066)); m.visible = false; scene.add(m); return m; });
-  const missileGeo = new THREE.CylinderGeometry(0.28, 0.28, 4.6, 8).rotateX(Math.PI / 2);
-  const noseGeo = new THREE.ConeGeometry(0.28, 0.9, 8).rotateX(Math.PI / 2).translate(0, 0, 2.75);
-  const finGeo = new THREE.BoxGeometry(1.5, 0.06, 0.6);
-  const flameGeo = new THREE.ConeGeometry(0.24, 2.2, 8).rotateX(-Math.PI / 2).translate(0, 0, -3.4);
-  // +Z points along the direction of flight, which is what lookAt() aims.
-  const makeMissile = (hostile) => {
-    const g = new THREE.Group(), skin = glow(hostile ? 0xff5533 : 0xd9dee6), dark = glow(0x39414d);
-    g.add(new THREE.Mesh(missileGeo, skin), new THREE.Mesh(noseGeo, dark), new THREE.Mesh(flameGeo, glow(0xffb040)));
-    for (const z of [-1.9, 0.9]) for (const r of [Math.PI / 4, -Math.PI / 4]) {
-      const f = new THREE.Mesh(finGeo, dark);
-      f.position.z = z;
-      f.rotation.z = r;
-      g.add(f);
-    }
-    return g;
-  };
-  const flareGeo = new THREE.SphereGeometry(2, 6, 4);
-  // Soft round sprite for smoke, fire and sparks
-  const blob = document.createElement('canvas');
-  blob.width = blob.height = 64;
-  const bc = blob.getContext('2d'), grad = bc.createRadialGradient(32, 32, 2, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.55, 'rgba(255,255,255,.6)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  bc.fillStyle = grad;
-  bc.fillRect(0, 0, 64, 64);
-  const soft = new THREE.CanvasTexture(blob);
-  const particles = [];
-  const puffAt = (p, color, size, life, vel, grow) => {
-    if (particles.length > 800) return;
-    const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: soft, color, transparent: true, depthWrite: false }));
-    m.position.copy(p);
-    m.scale.setScalar(size * 2.4);
-    scene.add(m);
-    particles.push({ m, life, max: life, vel, grow });
-  };
+  const flareGeo = new THREE.SphereGeometry(0.5, 6, 4);
+  const particles = createParticles(scene);
+  const combat = createCombatFx(scene, particles);
+  // A plain drifting puff: steam, vapour and the player's own smoke.
+  const puffAt = (p, color, size, life, vel, grow) => particles.emit(p, {
+    color, size: size * 2.4, end: size * 2.4 + grow * 2 * life, ease: 1, life, vel, near: 45,
+  });
   const bombGeo = new THREE.CylinderGeometry(0.35, 0.2, 2.6, 8).rotateX(Math.PI / 2);
   const laser = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1, 6).rotateX(Math.PI / 2), glow(0x4dfcff, 0.85));
   scene.add(laser);
@@ -171,11 +145,13 @@ export function createWorld(canvas) {
   }
 
   const fwd = new THREE.Vector3(), tmp = new THREE.Vector3(), offset = new THREE.Vector3();
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const killed = { cam: null, wreck: null };
 
   function update(game, view, dt) {
     if (game.weather !== weather) setWeather(game.weather);
     landscape.update(getTheme(), game, weather);
-    if (game !== game0) { game0 = game; fx.reset(); }
+    if (game !== game0) { game0 = game; fx.reset(); particles.clear(); combat.clear(); }
     const p = game.plane;
     player.position.copy(p.pos);
     player.quaternion.copy(p.quat);
@@ -223,18 +199,60 @@ export function createWorld(canvas) {
       m.position.copy(e.pos);
       m.lookAt(tmp.copy(e.pos).sub(e.dir));
       animateJet(m, { throttle: 0.95, roll: e.evade > 0 ? Math.sin(game.time * 3 + e.id) : 0, pitch: e.dir.y }, dt);
-      if (e.hp < e.def.hp * 0.5 && Math.random() < 0.3) puffAt(e.pos, 0x333333, 4, 1.2, new THREE.Vector3(), 6);
+      const health = e.hp / e.def.hp;
+      if (health < 1) combat.scar(m, Math.ceil((1 - health) * 6));
+      if (health < 0.85) {
+        m.updateMatrixWorld();
+        const at = m.localToWorld(offset.set(0.8, 0.3, 4.5));
+        const bad = health < 0.55, worse = health < 0.3;
+        combat.trail(e, at, worse ? 1.8 : bad ? 2.2 : 3, (q) => {
+          combat.soot(q, undefined, bad ? 2.2 : 1.2, worse ? 15 : bad ? 11 : 6, worse ? 3.2 : 2, worse ? 0x171514 : bad ? 0x3a3634 : 0x9a9a9c, bad ? 0.75 : 0.45);
+          if (worse || (bad && Math.random() < 0.4)) combat.flame(q, undefined, worse ? 5 : 3, 0.22);
+        });
+        // fire licking out of the holes, whatever the speed
+        if (worse || (bad && Math.random() < 0.3)) combat.flame(at, offset.set(0, 2, 0), rnd(2.5, 5) * e.def.size, rnd(0.12, 0.3));
+        if (worse && Math.random() < dt * 5) combat.sparks(at, 4, 30);
+      }
     });
     sync(wreckMeshes, game.wrecks, (w) => {
-      const m = makeJet(0x2a2623, w.def.size * 1.4);
+      const m = makeJet(new THREE.Color(w.def.color).multiplyScalar(0.6).getHex(), w.def.size * 1.4);
+      animateJet(m, { gear: 0, throttle: 0, roll: 0, pitch: 0, flaps: 0, tanks: 0 }, 1);
       m.userData.wing.visible = false; // one wing is blown off
       for (const f of m.userData.surfaces.flames) f.visible = false;
+      for (const g of m.userData.surfaces.glows) g.visible = false;
+      combat.scar(m, 7);
       return m;
     }, (w, m) => {
       m.position.copy(w.pos);
-      m.rotation.set(w.spin.x * w.age, w.spin.y * w.age, w.spin.z * w.age);
-      if (Math.random() < 0.8) puffAt(w.pos, 0x262626, 5 * w.def.size, 2.6, new THREE.Vector3(0, 6, 0), 7);
-      if (Math.random() < 0.6) puffAt(w.pos, 0xff7a18, 3.5 * w.def.size, 0.35, new THREE.Vector3(), 4);
+      // nose follows the fall while it rolls, yaws and shudders out of control
+      m.lookAt(tmp.copy(w.pos).sub(w.vel));
+      m.rotateY(w.spin.y * 0.35 * w.age);
+      m.rotateZ(w.spin.z * 0.75 * w.age);
+      m.rotateX(Math.sin(w.age * 3.1 + w.spin.x) * 0.22 * Math.min(1, w.age));
+      m.updateMatrixWorld();
+      if (!m.userData.broken) {
+        m.userData.broken = true;
+        const piece = new THREE.Group(), half = m.userData.wing.clone();
+        half.visible = true;
+        half.position.set(-3.8, 0, -1.2);
+        piece.add(half);
+        piece.quaternion.copy(m.quaternion);
+        piece.scale.copy(m.scale);
+        // the torn wing flutters down more slowly than the rest
+        combat.throwPiece(piece, m.localToWorld(new THREE.Vector3(3.8, 0, 1.2)),
+          w.vel.clone().multiplyScalar(0.55).add(new THREE.Vector3().randomDirection().multiplyScalar(22)),
+          { life: 9, drag: 1.2, spin: new THREE.Vector3(1.6, 2.4, 3.8), burn: 2.5 });
+      }
+      const k = w.def.size;
+      combat.trail(w, m.localToWorld(offset.set(0.4, 0.2, 3.5)), 3.2 * k, (q) => {
+        combat.soot(q, new THREE.Vector3().randomDirection().multiplyScalar(3), 5 * k, rnd(17, 25) * k, rnd(3, 4.6), 0x171514, 0.82);
+        combat.flame(q, new THREE.Vector3().randomDirection().multiplyScalar(5), rnd(4, 8) * k, rnd(0.16, 0.4));
+      });
+      for (const [x, z] of [[0.4, 3.5], [1.8, 0.8]]) { // the airframe is alight
+        combat.flame(m.localToWorld(offset.set(x, 0.2, z)), new THREE.Vector3(0, 7, 0), rnd(4, 8) * k, rnd(0.18, 0.5));
+      }
+      if (Math.random() < dt * 4) combat.sparks(m.position, 8, 35);
+      if (Math.random() < dt * 1.4) combat.shards(m.position, 2, 20, 0.6, w.vel);
     });
     sync(tankMeshes, game.dropped, () => makeTank(), (t, m) => {
       m.position.copy(t.pos);
@@ -246,7 +264,10 @@ export function createWorld(canvas) {
       m.userData.alive.visible = !t.dead;
       m.userData.wreck.visible = t.dead;
       if (m.userData.spin && !t.dead) m.userData.spin.rotation.y += dt * 1.5;
-      if (t.dead && Math.random() < 0.12) puffAt(tmp.set(t.pos.x, t.pos.y + 4, t.pos.z), 0x1d1d1d, 7, 4, new THREE.Vector3(3, 14, 0), 5);
+      if (t.dead && Math.random() < 0.12) {
+        puffAt(tmp.set(t.pos.x, t.pos.y + 4, t.pos.z), 0x1d1d1d, 7, 4, new THREE.Vector3(3, 14, 0), 5);
+        combat.flame(tmp.set(t.pos.x + rnd(-5, 5), t.pos.y + 3, t.pos.z + rnd(-5, 5)), new THREE.Vector3(0, 9, 0), rnd(5, 9), rnd(0.4, 0.8));
+      }
     });
     sync(bombMeshes, game.bombs, () => new THREE.Mesh(bombGeo, glow(0x3d4a35)), (b, m) => {
       m.position.copy(b.pos);
@@ -259,14 +280,25 @@ export function createWorld(canvas) {
     if (p.fail.leak && !p.onGround && !game.eject && Math.random() < 0.6) {
       puffAt(tmp.set(-2, -0.4, 4).applyQuaternion(p.quat).add(p.pos), 0xcfe6ff, 0.6, 0.7, new THREE.Vector3(), 2);
     }
-    sync(missileMeshes, game.missiles, (mi) => makeMissile(mi.hostile), (mi, m) => {
+    sync(missileMeshes, game.missiles, (mi) => makeFlyingMissile(kindOf(mi.stats, mi.hostile)), (mi, m) => {
       m.position.copy(mi.pos);
-      m.lookAt(tmp.copy(mi.pos).add(mi.dir));
-      puffAt(mi.pos, mi.hostile ? 0xffb38a : 0xdddddd, 1.8, 0.8, new THREE.Vector3(), 4);
+      m.lookAt(tmp.copy(mi.pos).sub(mi.dir));
+      const fire = m.userData.fire, burn = 0.85 + Math.random() * 0.35;
+      fire.scale.set(burn, burn, burn * (0.9 + Math.random() * 0.3));
+      const tail = tmp.copy(mi.pos).addScaledVector(mi.dir, -m.userData.tail);
+      // motor glare, then grey smoke that hangs in the air behind
+      particles.emit(tail, { tile: DOT, size: 2.2 * burn, life: 0.03, color: mi.hostile ? 0xff7a3a : 0xffc070, glow: 1.3, add: 1, fade: 0, near: 2 });
+      const small = !!mi.stats.count;
+      combat.trail(mi, tail, small ? 8 : 4, (q) => particles.emit(q, {
+        vel: offset.randomDirection().multiplyScalar(1.6), drag: 0.8, size: 0.7, end: small ? 4.5 : rnd(6, 9), life: small ? 1.3 : rnd(2.2, 3.2),
+        color: mi.hostile ? 0xcbb3a4 : 0xd7dade, alpha: 0.72, fade: 1.2, near: 13,
+      }));
     });
-    sync(decoyMeshes, game.decoys, () => new THREE.Mesh(flareGeo, glow(0xfff1a8)), (d, m) => {
+    sync(decoyMeshes, game.decoys, () => new THREE.Mesh(flareGeo, glow(0xfff6d0)), (d, m) => {
       m.position.copy(d.pos);
-      if (Math.random() < 0.5) puffAt(d.pos, 0xffffff, 1.5, 0.7, new THREE.Vector3(), 3);
+      particles.emit(d.pos, { tile: DOT, size: rnd(5, 9), life: 0.04, color: 0xffd9a0, glow: 3, add: 1, fade: 0, near: 2 });
+      combat.trail(d, d.pos, 2.5, (q) => particles.emit(q, { size: 1, end: 6, life: 2, color: 0xe4e6ea, alpha: 0.55, vel: offset.randomDirection().multiplyScalar(2) }));
+      if (Math.random() < dt * 12) combat.sparks(d.pos, 2, 18);
     });
     tracers.forEach((t, i) => {
       const s = game.shots[i];
@@ -288,14 +320,7 @@ export function createWorld(canvas) {
       laser.lookAt(end);
     }
 
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const q = particles[i];
-      q.life -= dt;
-      if (q.life <= 0) { scene.remove(q.m); q.m.material.dispose(); particles.splice(i, 1); continue; }
-      q.m.position.addScaledVector(q.vel, dt);
-      q.m.scale.addScalar(q.grow * 2 * dt);
-      q.m.material.opacity = (q.life / q.max) * Math.min(1, q.m.position.distanceTo(camera.position) / 90);
-    }
+    combat.update(dt);
 
     // Camera: 0 cockpit, 1 chase, 2 side
     camera.up.set(0, 1, 0);
@@ -308,12 +333,17 @@ export function createWorld(canvas) {
     } else if (game.cam) {
       const c = game.cam;
       if (c.hit === null) {
-        camera.position.copy(c.m.pos).addScaledVector(c.m.dir, -17).add(offset.set(c.m.dir.z * 5, 3, -c.m.dir.x * 5));
-        camera.lookAt(tmp.copy(c.m.pos).lerp(c.at, 0.65));
+        const d = c.m.dir, side = offset.set(d.z, 0, -d.x).normalize();
+        // close alongside, easing out, with the target ahead in frame
+        camera.position.copy(c.m.pos).addScaledVector(d, -2.8).addScaledVector(side, 5.2 + c.t * 1.2);
+        camera.position.y += 1.3 + c.t * 0.5;
+        camera.lookAt(tmp.copy(c.m.pos).addScaledVector(d, 1.6).add(offset.set(0, -0.9, 0)));
       } else {
-        const a = 0.8 + c.hit * 0.7;
-        camera.position.copy(c.at).add(offset.set(Math.sin(a) * 75, 22, Math.cos(a) * 75));
-        camera.lookAt(c.at);
+        if (killed.cam !== c) Object.assign(killed, { cam: c, wreck: game.wrecks.find((w) => w.age < 0.5 && w.pos.distanceTo(c.at) < 250) });
+        const focus = tmp.copy(killed.wreck?.pos ?? c.at);
+        const a = 0.8 + c.hit * 0.55;
+        camera.position.copy(c.at).lerp(focus, 0.7).add(offset.set(Math.sin(a) * 44, 13, Math.cos(a) * 44));
+        camera.lookAt(focus.lerp(c.at, Math.max(0, 0.55 - c.hit * 0.7)));
       }
     } else if (view === 0) {
       camera.position.copy(p.pos).add(offset.set(0, 1.5, -3).applyQuaternion(p.quat));
@@ -362,15 +392,8 @@ export function createWorld(canvas) {
     scene.fog.color.copy(air.horizon).lerp(air.murk, air.inCloud).lerp(white3, flash * 3);
     scene.fog.near = THREE.MathUtils.lerp(weather.fog * 0.15, 5, air.inCloud);
     scene.fog.far = THREE.MathUtils.lerp(weather.fog + air.above * 14000, 420, air.inCloud);
+    particles.update(dt, camera, THREE.MathUtils.clamp(0.12 + weather.light * 0.9, 0.25, 1.02), scene.fog);
     renderer.render(scene, camera);
-  }
-
-  function explode(at, big) {
-    const n = big ? 40 : 18;
-    for (let i = 0; i < n; i++) {
-      const v = new THREE.Vector3().randomDirection().multiplyScalar(20 + Math.random() * (big ? 90 : 45));
-      puffAt(at, [0xff6a00, 0xffc233, 0x444444][i % 3], big ? 9 : 4, 0.8 + Math.random(), v, big ? 16 : 8);
-    }
   }
 
   function resize(w, h) {
@@ -379,5 +402,5 @@ export function createWorld(canvas) {
     camera.updateProjectionMatrix();
   }
 
-  return { camera, update, explode, resize, spark: (at) => puffAt(at, 0xffd27a, 3, 0.25, new THREE.Vector3(), 12) };
+  return { camera, update, explode: combat.explode, resize, spark: combat.hit };
 }

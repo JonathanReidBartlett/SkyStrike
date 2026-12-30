@@ -42,8 +42,10 @@ Round ladder, weapons, enemies and weather are all tuned in `src/config.js`.
 
 - **Skies:** each mission has its own cloud types and cover (cumulus to thunderheads, cirrus, mackerel sky, overcast,
   or none), with the sun by day and the moon and stars by night. Recipes are in `src/skies.js`.
+- **Weapons and damage:** AIM-9X and AIM-120 shaped missiles with motor flame and smoke trails; hit jets show holes,
+  smoke and fire; kills break up, shed a wing, fall burning and leave a crash fire or a splash.
 - **Cockpit view:** a Super Hornet style dash with a moving-map situation page, stores page, attitude display, caution
-  lights and an approach (AOA) indexer; a HUD with heading tape and pitch ladder; stick, throttles and switches.
+  lights and an approach (AOA) indexer; a HUD with heading tape and pitch ladder; an F/A-18 style stick grip in 3D, throttles and switches.
   Wide screens add engine/fuel and standby instruments; upright phones keep a simple dash.
 - **Thirteen rounds**, launching from runways or a carrier. Carrier landings need gear and hook down; follow the meatball.
 - **Strike missions:** select bombs (Q) and release when the pipper is on the target. Missiles can't lock ground targets.

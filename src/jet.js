@@ -2,6 +2,7 @@
 // Local axes: nose is -Z, right wing is +X, up is +Y.
 import * as THREE from 'three';
 import { FLIGHT } from './config.js';
+import { missileGeometry, missileMaterial } from './missile.js';
 
 const geoCache = new Map(), matCache = new Map();
 const cached = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key);
@@ -218,12 +219,9 @@ export function makeJet(color, scale = 1, livery = 'enemy') {
       [s * 4.05, 0, 2.92], [s * 6.7, 0, 2.76]);
     ail.userData.side = s;
     surfaces.ailerons.push(ail);
-    // Wingtip and underwing missiles
-    for (const [x, y, z] of [[6.85, 0, 2.6], [5.1, -0.45, 1.9]]) {
-      mesh(wing, cached(geoCache, 'aam', () => new THREE.CylinderGeometry(0.13, 0.13, 3.2, 8).rotateX(Math.PI / 2)), white, s * x, y, z);
-      mesh(wing, cached(geoCache, 'seeker', () => new THREE.ConeGeometry(0.13, 0.45, 8).rotateX(-Math.PI / 2)), dark, s * x, y, z - 1.8);
-      mesh(wing, plate([[-0.38, 1.2], [0, 0.8], [0.38, 1.2], [0.38, 1.5], [-0.38, 1.5]], 0.04), white, s * x, y, z);
-    }
+    // Sidewinder on the wingtip rail, AMRAAM under the wing
+    mesh(wing, missileGeometry('sidewinder'), missileMaterial(), s * 6.85, 0, 2.6).scale.setScalar(1.15);
+    mesh(wing, missileGeometry('amraam'), missileMaterial(), s * 5.1, -0.56, 1.9);
     mesh(wing, cached(geoCache, 'pylon', () => new THREE.BoxGeometry(0.1, 0.45, 1.4)), trim, s * 5.1, -0.22, 2);
     mesh(wing, cached(geoCache, 'tankpylon', () => new THREE.BoxGeometry(0.14, 0.5, 1.8)), trim, s * 3.5, -0.26, 1.3);
     mesh(wing, cached(geoCache, 'nav', () => new THREE.SphereGeometry(0.11, 6, 4)),
