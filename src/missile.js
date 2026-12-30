@@ -97,6 +97,22 @@ const KINDS = {
       ...fins(R, [[0, 0.75], [0.21, 1.02], [0.21, 1.16], [0, 1.14]], 0x444b54, 0.018),
     ];
   },
+  // Mk 82 500 lb bomb, 2.2 m long, with the BSU-33 conical tail: olive body, two yellow
+  // bands round the nose (live, thermally protected), grey fins and two suspension lugs
+  bomb: () => {
+    const R = 0.137, olive = 0x5b633b, grey = 0x8e979f;
+    const ogive = (t) => 0.035 + (R - 0.035) * Math.sin(t * Math.PI / 2);
+    const nosePiece = [];
+    for (let i = 0; i < 8; i++) nosePiece.push(tube(-0.98 + 0.66 * i / 8, ogive(i / 8), -0.98 + 0.66 * (i + 1) / 8, ogive((i + 1) / 8), olive));
+    return [
+      tube(-1.11, 0.012, -1.06, 0.024, 0xc4c8cc), tube(-1.06, 0.03, -0.98, 0.035, 0x6d737a), ...nosePiece,
+      tube(-0.32, R, 0.14, R, olive), tube(-0.42, R * 1.025, -0.36, R * 1.025, 0xf0c21d), tube(-0.3, R * 1.025, -0.24, R * 1.025, 0xf0c21d),
+      tube(0.14, R, 0.56, R * 0.8, olive), tube(0.56, R * 0.84, 0.6, R * 0.84, 0x3c424a), tube(0.6, R * 0.8, 1.11, R * 0.4, grey),
+      painted(new THREE.CircleGeometry(R * 0.4, 14).translate(0, 0, 1.11), 0x2b2f35),
+      ...fins(R * 0.45, [[0, 0.62], [0.16, 0.9], [0.16, 1.13], [0, 1.11]], grey, 0.012),
+      ...[-0.2, 0.16].map((z) => painted(new THREE.BoxGeometry(0.035, 0.045, 0.07).translate(0, R + 0.015, z), 0x2b2f35)),
+    ];
+  },
   // small folding-fin rocket for the swarm pod
   rocket: () => {
     const R = 0.075, body = 0x55604a;

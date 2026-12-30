@@ -4,7 +4,7 @@ import { RUNWAY } from './config.js';
 import { heightAt, getTheme } from './terrain.js';
 import { createLandscape } from './landscape.js';
 import { forwardOf } from './flight.js';
-import { makeJet, makeTank, animateJet } from './jet.js';
+import { makeJet, makeTank, animateJet, BOMB_STATIONS } from './jet.js';
 import { createFx } from './fx.js';
 import { mach } from './flight.js';
 import { makeCarrier } from './carrier.js';
@@ -16,7 +16,7 @@ import { createSky } from './sky.js';
 import { skyFor } from './skies.js';
 import { createParticles, DOT } from './particles.js';
 import { createCombatFx } from './combatfx.js';
-import { makeFlyingMissile, kindOf } from './missile.js';
+import { makeFlyingMissile, kindOf, missileGeometry, missileMaterial } from './missile.js';
 
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 const glow = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, fog: false });
@@ -105,7 +105,7 @@ export function createWorld(canvas) {
   const puffAt = (p, color, size, life, vel, grow) => particles.emit(p, {
     color, size: size * 2.4, end: size * 2.4 + grow * 2 * life, ease: 1, life, vel, near: 45,
   });
-  const bombGeo = new THREE.CylinderGeometry(0.35, 0.2, 2.6, 8).rotateX(Math.PI / 2);
+  const release = new THREE.Vector3(0, -1.8, 0); // where the game lets a bomb go, under the fuselage
   const laser = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1, 6).rotateX(Math.PI / 2), glow(0x4dfcff, 0.85));
   scene.add(laser);
 
@@ -157,7 +157,7 @@ export function createWorld(canvas) {
     player.quaternion.copy(p.quat);
     player.visible = (view !== 0 || !!game.cam || !!game.eject) && !game.jetGone && (game.phase !== 'failed' || game.ejected);
     animateJet(player, {
-      pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos, tanks: p.tanks, hook: p.hook,
+      pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos, tanks: p.tanks, hook: p.hook, bombs: game.weapons.includes('bomb') ? game.ammo.bomb : undefined,
       flaps: p.gearPos > 0.5 && p.speed < 160 ? 1 : p.speed < 95 ? 0.6 : 0,
     }, dt);
     const homing = game.phase === 'return' && !p.onGround;
@@ -269,9 +269,16 @@ export function createWorld(canvas) {
         combat.flame(tmp.set(t.pos.x + rnd(-5, 5), t.pos.y + 3, t.pos.z + rnd(-5, 5)), new THREE.Vector3(0, 9, 0), rnd(5, 9), rnd(0.4, 0.8));
       }
     });
-    sync(bombMeshes, game.bombs, () => new THREE.Mesh(bombGeo, glow(0x3d4a35)), (b, m) => {
-      m.position.copy(b.pos);
-      m.lookAt(tmp.copy(b.pos).add(b.dir));
+    sync(bombMeshes, game.bombs, (b) => {
+      const m = new THREE.Mesh(missileGeometry('bomb'), missileMaterial());
+      m.scale.setScalar(1.4);
+      // It is seen leaving the rack it hung on, then settles onto the path the game computes.
+      m.userData.from = new THREE.Vector3(...BOMB_STATIONS[b.station]).sub(release).applyQuaternion(player.quaternion);
+      return m;
+    }, (b, m) => {
+      m.position.copy(b.pos).addScaledVector(m.userData.from, Math.max(0, 1 - b.age));
+      m.lookAt(tmp.copy(m.position).sub(b.dir)); // nose first
+      m.rotateZ(b.age * 2); // canted fins give it a slow spin
     });
     // A damaged jet trails smoke
     if ((p.fail.engine || p.hp < 45) && !p.onGround && !game.eject && Math.random() < 0.5) {

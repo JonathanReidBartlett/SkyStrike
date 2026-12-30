@@ -317,7 +317,7 @@ function dropBomb(g) {
   const hit = impactPoint(pos, vel);
   // If this one is going to finish a target off, the kill cam can follow it down.
   const target = hit && g.ground.find((t) => !t.dead && t.def.required && blastDamage(Math.hypot(t.pos.x - hit.x, t.pos.z - hit.z), t.def.radius, w.splash, w.damage) >= t.hp);
-  g.bombs.push({ pos, vel, dir: vel.clone().normalize(), life: 40, fall: hit?.t ?? 40, age: 0, target: target ?? null, stats: {} });
+  g.bombs.push({ pos, vel, dir: vel.clone().normalize(), life: 40, fall: hit?.t ?? 40, age: 0, target: target ?? null, station: g.ammo.bomb, stats: {} });
   emit(g, 'bombdrop');
 }
 

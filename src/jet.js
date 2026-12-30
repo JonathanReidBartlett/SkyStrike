@@ -145,6 +145,9 @@ const warning = (c) => {
   c.fillStyle = '#fff'; c.font = '900 40px Arial'; c.fillText('DANGER', 28, 142);
 };
 
+/** Where Mk 82s hang, in the order they are kept: the last entry is dropped first. */
+export const BOMB_STATIONS = [2.15, 2.55, 4.15, 4.55].flatMap((x) => [[-x, -0.7, 1.65], [x, -0.7, 1.65]]);
+
 /** A 480 gallon style external tank, nose towards -Z. */
 export function makeTank() {
   const tank = new THREE.Group();
@@ -331,13 +334,26 @@ export function makeJet(color, scale = 1, livery = 'enemy') {
     door(side, side * 0.42, side * 0.02, -0.68, -5.8, -4.8, true); // aft nose doors stay open
   }
 
-  Object.assign(jet.userData, { surfaces, legs, tanks, hook, pose: { pitch: 0, roll: 0, flaps: 0, brake: 0 } });
+  // Strike missions: two pylons a side, each with a twin rack. Hidden until bombs are issued.
+  const racks = new THREE.Group();
+  jet.add(racks);
+  for (const x of [-4.35, -2.35, 2.35, 4.35]) {
+    mesh(racks, cached(geoCache, 'bombpylon', () => new THREE.BoxGeometry(0.1, 0.34, 1.2)), metal(0x6f7a88), x, -0.26, 1.75);
+    mesh(racks, cached(geoCache, 'bombrack', () => new THREE.BoxGeometry(0.5, 0.13, 0.85)), metal(0x59626e), x, -0.47, 1.7);
+  }
+  const bombs = BOMB_STATIONS.map(([x, y, z]) => {
+    const b = mesh(jet, missileGeometry('bomb'), missileMaterial(), x, y, z);
+    b.scale.setScalar(1.25);
+    return b;
+  });
+
+  Object.assign(jet.userData, { racks, bombs, surfaces, legs, tanks, hook, pose: { pitch: 0, roll: 0, flaps: 0, brake: 0 } });
   jet.scale.setScalar(scale);
   animateJet(jet, { gear: 0, throttle: 0.7 }, 1);
   return jet;
 }
 
-/** state: {pitch, roll (-1..1), flaps (0..1), brake, gear (0 up..1 down), throttle, tanks (0..2)} */
+/** state: {pitch, roll (-1..1), flaps (0..1), brake, gear (0 up..1 down), throttle, tanks (0..2), bombs (count, only on strike missions)} */
 export function animateJet(jet, state, dt) {
   const { surfaces: s, legs, pose } = jet.userData;
   const k = Math.min(1, dt * 7);
@@ -364,6 +380,9 @@ export function animateJet(jet, state, dt) {
 
   pose.hook = (pose.hook ?? 0) + ((state.hook ? 1 : 0) - (pose.hook ?? 0)) * Math.min(1, dt * 3);
   jet.userData.hook.rotation.x = pose.hook * 0.62;
+
+  jet.userData.racks.visible = state.bombs !== undefined;
+  jet.userData.bombs.forEach((b, i) => (b.visible = i < (state.bombs ?? 0)));
 
   const fitted = state.tanks ?? 0;
   jet.userData.tanks.forEach((t, i) => (t.visible = fitted > (i === 2 ? 1 : 0)));
