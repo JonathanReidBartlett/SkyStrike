@@ -7,11 +7,13 @@ import { orderWingman, ORDERS, CALLSIGN } from './wingman.js';
 import { toggleProbe } from './tanker.js';
 import { newRival, recordRival } from './rival.js';
 import { autoland } from './autopilot.js';
-import { getRound, WEATHER, CAMPAIGN_LENGTH, DRILLS } from './config.js';
+import { getRound, WEATHER, ENEMIES, CAMPAIGN_LENGTH, DRILLS } from './config.js';
 import { THEMES } from './terrain.js';
 import * as shop from './arsenal.js';
 import { SHORT } from './cockpit.js';
 import { skyFor } from './skies.js';
+import { createHero } from './hero.js';
+import { itemPicture, hostilePicture, targetPicture, chart, patch } from './art.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'skystrike-save-v1';
@@ -34,6 +36,7 @@ try { world = createWorld($('scene')); } catch (e) {
   throw e;
 }
 const hud = createHud($('hud'));
+const hero = createHero(world.renderer);
 const audio = createAudio();
 const input = createInput(action, save);
 
@@ -44,104 +47,160 @@ let game = null, view = 0, paused = false, auto = null, selected = save.unlocked
 function resize() {
   world.resize(innerWidth, innerHeight);
   hud.resize(innerWidth, innerHeight);
+  hero.resize(innerWidth, innerHeight);
 }
 addEventListener('resize', resize);
 resize();
 
 function show(id) {
-  for (const s of ['menu', 'briefing', 'store', 'pausemenu', 'result']) $(s).hidden = s !== id;
+  for (const s of ['menu', 'missions', 'briefing', 'store', 'help', 'pausemenu', 'result']) {
+    if ($(s).hidden && s === id) $(s).scrollTop = 0;
+    $(s).hidden = s !== id;
+  }
   $('controls').hidden = id !== null;
 }
 
-function menu() {
+const titleCase = (s) => s[0] + s.slice(1).toLowerCase();
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const coinsText = () => { for (const e of document.querySelectorAll('[data-coins]')) e.textContent = save.coins; $('coins').textContent = save.coins; };
+/** Leave any sortie behind, so the title scene can play and the frame loop stays quiet. */
+function stand() {
   game = null;
   audio.silence();
   hud.clear();
-  const list = $('rounds');
-  list.innerHTML = '';
-  const last = Math.max(CAMPAIGN_LENGTH, save.unlocked);
-  for (let n = 1; n <= last; n++) {
-    const b = document.createElement('button');
-    b.textContent = n;
-    b.disabled = n > save.unlocked;
-    b.title = getRound(n).name;
-    if (save.best[n]) b.classList.add('done');
-    b.onclick = () => brief(n);
-    list.appendChild(b);
-  }
-  const drills = $('drills');
-  drills.innerHTML = '';
-  for (const [id, r] of Object.entries(DRILLS)) {
-    const b = el('button', save.best[id] !== undefined ? 'done' : '', r.label);
-    b.onclick = () => brief(id);
-    drills.appendChild(b);
-  }
+  coinsText();
+}
+
+function menu() {
+  stand();
+  const next = Math.min(save.unlocked, Math.max(CAMPAIGN_LENGTH, save.unlocked)), round = getRound(next);
+  const go = $('continue');
+  go.textContent = `Fly mission ${next}`;
+  go.appendChild(el('small', '', round.name));
+  go.onclick = () => brief(next);
+  const cleared = Object.keys(save.best).filter((k) => +k >= 1 && +k <= CAMPAIGN_LENGTH).length;
+  $('openmissions').querySelector('small').textContent = `${cleared} of ${CAMPAIGN_LENGTH} cleared`;
   const day = today();
   $('daily').onclick = () => brief(`daily:${day}`);
-  $('dailyinfo').textContent = save.daily?.date === day ? `${day}: your best ${save.daily.best}` : `${day}: not flown yet`;
-  $('invert').checked = save.invert;
-  $('killcam').checked = save.killcam;
-  $('coins').textContent = `${save.coins} coins`;
+  $('dailyinfo').textContent = save.daily?.date === day ? `Your best today: ${save.daily.best}` : 'Not flown today';
+  if (dressed) dressMenu();
   show('menu');
+}
+// Menu pictures are drawn after the title scene is on screen, so the first view isn't held up.
+let dressed = false;
+function dressMenu() {
+  const next = Math.max(1, save.unlocked), tile = (id) => $(id).querySelector('img');
+  tile('openmissions').src = patch(getRound(next));
+  tile('openstore').src = itemPicture('longbow');
+  tile('openhelp').src = itemPicture('tank');
+  tile('daily').src = chart(getRound(`daily:${today()}`), 300, 120);
+}
+
+function missionTile(n, locked) {
+  const r = getRound(n), done = save.best[n] !== undefined;
+  const b = el('button', `mission${done ? ' done' : ''}${n === save.unlocked && !done ? ' next' : ''}`);
+  b.disabled = locked;
+  const pic = el('div', 'pic');
+  pic.appendChild(Object.assign(el('img'), { src: chart(r, 240, 150), alt: '' }));
+  if (!r.drill) pic.appendChild(el('span', 'num', n));
+  if (done) pic.appendChild(Object.assign(el('img', 'patch'), { src: patch(r), alt: 'Cleared' }));
+  const txt = el('div', 'txt');
+  txt.appendChild(el('b', '', r.drill ? r.label : r.name));
+  const foes = r.enemies.length ? count(r.enemies.length, 'hostile') : r.ground ? count(r.ground.length, 'target') : 'No hostiles';
+  txt.appendChild(el('small', '', locked ? `Clear mission ${n - 1} to unlock` : `${THEMES[r.theme].label}, ${WEATHER[r.weather].label.toLowerCase()}. ${r.drill ? '' : foes}`));
+  b.append(pic, txt);
+  b.onclick = () => brief(n);
+  return b;
+}
+function missions() {
+  stand();
+  const last = Math.max(CAMPAIGN_LENGTH, save.unlocked);
+  $('rounds').replaceChildren(...Array.from({ length: last }, (_, i) => missionTile(i + 1, i + 1 > save.unlocked)));
+  $('drills').replaceChildren(...Object.keys(DRILLS).map((id) => missionTile(id, false)));
+  show('missions');
 }
 
 function brief(n) {
   selected = n;
   // Drop the finished mission, or the frame loop would put its result screen back up.
-  game = null;
-  audio.silence();
-  hud.clear();
+  stand();
   const r = getRound(n);
-  $('btitle').textContent = r.drill ? r.name : `Round ${n}: ${r.name}`;
+  $('btitle').textContent = r.drill ? r.name : `${n}. ${r.name}`;
   $('btext').textContent = r.brief
     + (r.wingman ? ` ${CALLSIGN} flies on your wing: F changes his orders.` : '')
     + (r.rival ? ' JACKAL has been sighted in this area.' : '')
     + (r.tanker && !r.dryTanks && !r.airstart ? ' A tanker is on station: V for the probe.' : '');
   // Everyone flies the daily with the same jet.
   $('arm').hidden = !!r.daily;
-  const place = (k) => (k === 'carrier' ? 'carrier' : 'airfield');
-  $('binfo').textContent = `Launch: ${place(r.from)}  |  Recover: ${place(r.to)}  |  ${THEMES[r.theme].label}  |  ${WEATHER[r.weather].label}  |  Sky: ${skyFor(r).label}  |  Fuel ${r.fuel}%  |  Hostiles ${r.enemies.length}${r.ground ? `  |  Ground targets ${r.ground.length}` : ''}  |  Target time ${shop.parTime(r)} s`;
+  $('bchart').src = chart(r, 560, 440, true);
+  const place = (k) => (k === 'carrier' ? 'the carrier' : 'the airfield');
+  $('bplan').textContent = r.airstart ? `Start in the air over ${THEMES[r.theme].label.toLowerCase()}.` : `${THEMES[r.theme].label}. Launch from ${place(r.from)} and recover to ${place(r.to)}.`;
+  $('binfo').replaceChildren(...[['Weather', WEATHER[r.weather].label], ['Sky', skyFor(r).label], ['Fuel', `${r.fuel}%`], ['Target time', `${shop.parTime(r)} s`]].map(([k, v]) => {
+    const d = el('div');
+    d.append(el('dt', '', k), el('dd', '', v));
+    return d;
+  }));
+  // who is waiting
+  const tally = (list) => list.reduce((m, k) => m.set(k, (m.get(k) ?? 0) + 1), new Map());
+  const foe = (src, name, q) => {
+    const d = el('div', 'foe');
+    d.append(Object.assign(el('img'), { src, alt: '' }), el('span', '', q > 1 ? `${name} x${q}` : name));
+    return d;
+  };
+  const NAMES = { radar: 'Radar', depot: 'Fuel depot', bunker: 'Bunker', sam: 'SAM site', aaa: 'AAA gun' };
+  $('bfoes').replaceChildren(
+    ...[...tally(r.enemies)].map(([k, q]) => foe(hostilePicture(k, ENEMIES[k]), titleCase(ENEMIES[k].name), q)),
+    ...[...tally((r.ground ?? []).map((g) => g[0]))].map(([k, q]) => foe(targetPicture(k), NAMES[k], q)));
   if (!r.daily) drawLoadout();
   show('briefing');
 }
 
-const SLOTS = [['gun', 'Gun (pick one)'], ['weapon', 'Missiles and energy weapons'], ['defense', 'Defense'], ['support', 'Support'], ['upgrade', 'Upgrades']];
+const SLOTS = [['gun', 'Gun', 'Guns'], ['weapon', 'Missiles and energy weapons', 'Missiles and energy weapons'], ['defense', 'Defense', 'Defense'], ['support', 'Support', 'Support'], ['upgrade', 'Upgrades', 'Upgrades']];
 const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' });
-function card(title, info, on) {
-  const c = el('div', on ? 'card on' : 'card'), d = el('div', '', title);
-  d.appendChild(el('span', '', info));
-  c.appendChild(d);
-  return c;
+function kit(it, detail, on) {
+  const c = el('div', on ? 'kit on' : 'kit'), pic = el('div', 'pic'), txt = el('div', 'txt'), act = el('div', 'act');
+  pic.appendChild(Object.assign(el('img'), { src: itemPicture(it.id), alt: '' }));
+  txt.append(el('b', '', it.name), el('small', '', detail));
+  c.append(pic, txt, act);
+  return { c, act };
 }
-function press(parent, label, enabled, run) {
-  const b = el('button', '', label);
+function press(parent, label, enabled, run, cls, name) {
+  const b = el('button', cls, label);
   b.disabled = !enabled;
   b.onclick = run;
+  if (name) b.setAttribute('aria-label', name);
   parent.appendChild(b);
 }
 
 function drawLoadout() {
   const box = $('loadout'), l = save.loadout, max = shop.capacity(save.owned), used = shop.loadWeight(l);
-  box.innerHTML = '';
-  $('weightfill').style.width = `${(used / max) * 100}%`;
-  $('weighttext').textContent = `Weight ${used} / ${max}`;
+  const scroll = $('briefing').scrollTop;
+  box.replaceChildren();
+  $('weightfill').style.width = `calc(${(used / max) * 100}% - 2px)`;
+  $('weightfill').style.setProperty('--notch', `${($('weight').clientWidth || 300) / max}px`);
+  $('weighttext').textContent = `Weight ${used} of ${max}`;
   const change = (id, q) => () => { shop.setQuantity(l, save.owned, id, q); persist(); drawLoadout(); };
   const fits = (id, q) => shop.setQuantity(structuredClone(l), save.owned, id, q);
   for (const [slot, label] of SLOTS) {
     const owned = shop.ITEMS.filter((i) => i.slot === slot && slot !== 'upgrade' && save.owned.includes(i.id));
     if (!owned.length) continue;
-    box.appendChild(el('h4', '', label));
+    box.appendChild(el('h3', '', slot === 'gun' ? 'Gun (pick one)' : label));
     for (const it of owned) {
       const q = slot === 'gun' ? +(l.gun === it.id) : l.items[it.id] ?? 0;
-      const c = card(`${it.name}${q > 1 ? `  x${q}` : ''}`, `Weight ${it.weight}. ${it.info}`, q > 0);
-      if (slot === 'gun') press(c, q ? 'Fitted' : 'Fit', !q && fits(it.id), change(it.id, 1));
+      const { c, act } = kit(it, it.info, q > 0);
+      act.appendChild(el('span', '', `Weight ${it.weight}`));
+      const step = el('div', 'step');
+      if (slot === 'gun') press(step, q ? 'Fitted' : 'Fit', !q && fits(it.id), change(it.id, 1));
       else {
-        press(c, '-', q > 0, change(it.id, q - 1));
-        press(c, '+', fits(it.id, q + 1), change(it.id, q + 1));
+        press(step, '\u2212', q > 0, change(it.id, q - 1), '', `Remove ${it.name}`);
+        step.appendChild(el('output', '', q));
+        press(step, '+', fits(it.id, q + 1), change(it.id, q + 1), '', `Add ${it.name}`);
       }
+      act.appendChild(step);
       box.appendChild(c);
     }
   }
+  $('briefing').scrollTop = scroll;
 }
 
 let storeReturn = 'menu';
@@ -151,20 +210,26 @@ function openStore(from) {
   show('store');
 }
 function drawStore() {
-  const box = $('shop');
-  box.innerHTML = '';
-  $('storecoins').textContent = `${save.coins} coins`;
-  for (const [slot, label] of SLOTS) {
-    box.appendChild(el('h4', '', label.replace(' (pick one)', 's')));
+  const box = $('shop'), scroll = $('store').scrollTop;
+  box.replaceChildren();
+  $('storecoins').textContent = save.coins;
+  for (const [slot, , label] of SLOTS) {
+    box.appendChild(el('h3', '', label));
     for (const it of shop.ITEMS.filter((i) => i.slot === slot)) {
       const have = save.owned.includes(it.id);
-      const c = card(it.name, `${it.weight ? `Weight ${it.weight}. ` : ''}${it.info}`, have);
-      press(c, have ? 'Owned' : `${it.price}`, !have && save.coins >= it.price, () => {
-        if (shop.buy(save, it.id)) { persist(); drawStore(); }
-      });
+      const { c, act } = kit(it, it.info, false);
+      act.appendChild(el('span', '', it.weight ? `Weight ${it.weight}` : ''));
+      if (have) act.appendChild(el('span', 'owned', 'Owned'));
+      else {
+        const short = it.price - save.coins;
+        press(act, short > 0 ? `${it.price} coins, ${short} short` : `Buy for ${it.price}`, short <= 0, () => {
+          if (shop.buy(save, it.id)) { persist(); drawStore(); }
+        }, 'buy');
+      }
       box.appendChild(c);
     }
   }
+  $('store').scrollTop = scroll;
 }
 function closeStore() {
   if (storeReturn === 'briefing') brief(selected);
@@ -236,17 +301,21 @@ function finish() {
     if (!game.round.drill) save.unlocked = Math.max(save.unlocked, game.round.n + 1);
     save.best[game.round.n] = Math.max(save.best[game.round.n] || 0, game.score);
     persist();
-    for (const [label, coins] of [...r.lines, ['TOTAL COINS', r.total], ['Balance', save.coins]]) {
+    for (const [label, coins] of [...r.lines, ['Coins earned', r.total]]) {
       const row = pay.insertRow();
       row.insertCell().textContent = label;
       row.insertCell().textContent = coins;
     }
+    pay.rows[pay.rows.length - 1].className = 'total';
   }
   audio.silence();
   const saved = game.ejected ? shop.salvage(game) : 0;
   if (saved) { save.coins += saved; persist(); }
-  $('rtitle').textContent = won ? 'MISSION COMPLETE' : game.ejected ? 'EJECTED' : 'MISSION FAILED';
-  $('rtext').textContent = won ? `Score ${game.score}  |  Kills ${game.kills}`
+  $('result').classList.toggle('lost', !won);
+  $('rpatch').hidden = !won;
+  if (won) $('rpatch').src = patch(game.round);
+  $('rtitle').textContent = won ? 'Mission complete' : game.ejected ? 'Ejected' : 'Mission failed';
+  $('rtext').textContent = won ? `Score ${game.score}. ${count(game.kills, 'kill')}.`
     : `${game.reason}. ${saved ? `You still earned ${saved} coins for your kills.` : 'No coins for a lost jet.'}`;
   $('next').hidden = !won || !!game.round.drill;
   if (won && day) {
@@ -254,13 +323,14 @@ function finish() {
     const best = Math.max(score, save.daily?.date === day ? save.daily.best : 0);
     save.daily = { date: day, best };
     persist();
-    $('rtext').textContent = `Daily score ${score}  |  Best today ${best}`;
+    $('rtext').textContent = `Daily score ${score}. Best today ${best}.`;
     shareText = `Sky Strike daily ${day}: ${score} points. ${game.kills} kills, ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} in the air, hull ${Math.round(game.plane.hp)}%.`;
   }
-  if (game.rivalResult) $('rtext').textContent += game.rivalResult === 'escaped' ? '  |  JACKAL escaped. He will be back, with more' : '  |  You shot down JACKAL';
+  if (game.rivalResult) $('rtext').textContent += game.rivalResult === 'escaped' ? ' JACKAL escaped. He will be back, with more.' : ' You shot down JACKAL.';
   $('share').hidden = !shareText;
   $('sharetext').hidden = true;
-  if (won && game.diverted) $('rtext').textContent += `  |  Diverted ${game.round.to === 'carrier' ? 'ashore' : 'to the carrier'}`;
+  if (won && game.diverted) $('rtext').textContent += ` Diverted ${game.round.to === 'carrier' ? 'ashore' : 'to the carrier'}.`;
+  if (won) $('rtext').textContent += ` You now have ${save.coins} coins.`;
   show('result');
 }
 
@@ -271,7 +341,10 @@ $('share').onclick = () => {
   navigator.clipboard?.writeText(shareText).then(() => { $('share').textContent = 'Copied'; }).catch(() => {});
 };
 $('fly').onclick = start;
-$('back').onclick = menu;
+$('back').onclick = () => (String(selected).startsWith('daily:') ? menu() : missions());
+$('openmissions').onclick = missions;
+$('openhelp').onclick = () => { stand(); $('invert').checked = save.invert; $('killcam').checked = save.killcam; show('help'); };
+for (const b of document.querySelectorAll('[data-home]')) b.onclick = menu;
 $('resume').onclick = () => action('pause');
 $('restart').onclick = start;
 $('quit').onclick = menu;
@@ -282,7 +355,7 @@ $('bstore').onclick = () => openStore('briefing');
 $('rstore').onclick = () => openStore('result');
 $('closestore').onclick = closeStore;
 $('next').onclick = () => brief(selected + 1);
-$('sound').onclick = () => { audio.start(); $('sound').textContent = audio.toggle() ? 'Sound: off' : 'Sound: on'; };
+$('sound').onclick = () => { audio.start(); $('sound').textContent = audio.toggle() ? 'Sound off' : 'Sound on'; };
 $('invert').onchange = (e) => { save.invert = e.target.checked; persist(); };
 $('killcam').onchange = (e) => { save.killcam = e.target.checked; persist(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && !paused) action('pause'); });
@@ -302,11 +375,17 @@ function panelLamps() {
   label('tgtbtn', game.target ? `${(game.target.pos.distanceTo(p.pos) / 1000).toFixed(1)}km` : '---');
 }
 
-let last = performance.now();
+let last = performance.now(), heroOwed = 0, seen = false;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  // the title scene runs at half rate to spare the battery
+  if (!game && (heroOwed += dt) >= 0.03) {
+    hero.render(Math.min(0.1, heroOwed));
+    heroOwed = 0;
+    if (!seen) { seen = true; setTimeout(() => fontsReady.then(() => { dressed = true; dressMenu(); }), 60); }
+  }
   if (!game || paused) return;
   let cmd = input.read(dt);
   if (auto) {
@@ -349,6 +428,8 @@ function frame(now) {
   }
 }
 requestAnimationFrame(frame);
+// Patches and charts are lettered in the embedded fonts, so they wait for those.
+const fontsReady = Promise.all(["20px 'Saira Stencil One'", "700 16px 'Barlow Semi Condensed'"].map((f) => document.fonts.load(f))).catch(() => {});
 menu();
 // Hook for automated tests.
 window.__sky = { get game() { return game; }, brief, start };

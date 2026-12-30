@@ -40,6 +40,7 @@ Round ladder, weapons, enemies and weather are all tuned in `src/config.js`.
 
 ## What's in the missions
 
+- Menus: a live title scene of your flight above the clouds, mission charts drawn from the real terrain, a pictured store and loadout, and a squadron patch for every mission you clear.
 - **Skies:** each mission has its own cloud types and cover (cumulus to thunderheads, cirrus, mackerel sky, overcast,
   or none), with the sun by day and the moon and stars by night. Recipes are in `src/skies.js`.
 - **Weapons and damage:** AIM-9X and AIM-120 shaped missiles with motor flame and smoke trails; hit jets show holes,

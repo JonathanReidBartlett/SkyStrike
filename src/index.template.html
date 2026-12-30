@@ -5,42 +5,168 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0b1020">
+<meta name="theme-color" content="#070d15">
 <title>Sky Strike</title>
 <meta name="claude:search" content="Sky Strike is a 3D jet fighter combat game played in the browser. Take off, dogfight with cannon, missiles and lasers, manage fuel and weather, and fly from runways and carrier decks across thirteen rounds. Cockpit and outside views with radar; a flight combat arcade sim.">
 <style>
+/*__FONTS__*/
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   [hidden] { display: none !important; }
-  html, body { height: 100%; overflow: hidden; background: #0b1020; color: #eaf2ff; font-family: system-ui, sans-serif; touch-action: none; }
+  :root { --ink: #070d15; --deck: #111c2a; --haze: #a9b8c8; --chalk: #eef3f7; --signal: #f2b31f; --ordnance: #d3362b; --line: rgba(169,184,200,.24);
+    --face: 'Barlow Semi Condensed', system-ui, sans-serif; --stencil: 'Saira Stencil One', 'Barlow Semi Condensed', sans-serif; }
+  html, body { height: 100%; overflow: hidden; background: var(--ink); color: var(--chalk); font-family: var(--face); font-weight: 500; touch-action: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
   #hud { pointer-events: none; }
-  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; padding: 16px; text-align: center; background: rgba(7,11,26,.88); overflow: auto; touch-action: pan-y; }
-  h1 { font-size: clamp(30px, 8vw, 54px); letter-spacing: .14em; color: #53ff9a; }
-  h2 { letter-spacing: .06em; }
-  .coins { font: 800 18px system-ui; color: #ffd45a; align-self: center; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; width: min(760px, 100%); flex-shrink: 0; }
-  .cards h4 { grid-column: 1 / -1; text-align: left; text-transform: uppercase; letter-spacing: .08em; opacity: .6; font-size: 12px; }
-  .card { display: flex; align-items: center; gap: 8px; text-align: left; padding: 8px 10px; border: 1px solid #33466f; border-radius: 10px; background: #111c35; }
-  .card.on { border-color: #53ff9a; background: #12302c; }
-  .card div { flex: 1; font-size: 13px; line-height: 1.35; }
-  .card div span { display: block; opacity: .65; font-size: 11px; }
-  .card button { padding: 6px 10px; min-width: 36px; }
-  .sticky { position: sticky; bottom: -16px; padding: 8px 0 10px; width: 100%; background: rgba(7,11,26,.96); }
-  #weight { position: relative; width: min(420px, 100%); height: 22px; border: 1px solid #4a6aa8; border-radius: 6px; overflow: hidden; flex-shrink: 0; }
-  #weightfill { position: absolute; inset: 0 auto 0 0; background: #2f6fb5; }
-  #weighttext { position: relative; font: 700 13px system-ui; line-height: 20px; }
-  table { border-collapse: collapse; font-size: 14px; }
-  td { padding: 2px 14px; text-align: left; }
-  td + td { text-align: right; color: #ffd45a; }
-  p { max-width: 560px; line-height: 1.45; }
-  small { max-width: 600px; opacity: .75; line-height: 1.5; }
-  button { font: 700 15px system-ui, sans-serif; color: #eaf2ff; background: #1b2b4d; border: 1px solid #4a6aa8; border-radius: 10px; padding: 10px 18px; cursor: pointer; }
-  button.primary { background: #1f7a4d; border-color: #53ff9a; }
-  button:disabled { opacity: .3; cursor: default; }
-  #rounds { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 480px; }
-  #rounds button { width: 52px; height: 46px; padding: 0; }
-  #rounds button.done, #drills button.done { border-color: #53ff9a; }
-  .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  img { display: block; max-width: 100%; -webkit-user-drag: none; }
+
+  /* ---------- menu screens ---------- */
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; gap: 16px; overflow: auto; touch-action: pan-y; background: rgba(7,13,21,.86);
+    padding: 0 max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  .screen > * { width: min(980px, 100%); flex-shrink: 0; }
+  .screen button { font: 700 17px/1.1 var(--face); color: var(--chalk); background: rgba(20,33,50,.88); border: 1px solid var(--line); border-radius: 3px; padding: 11px 18px; cursor: pointer; transition: background .15s, border-color .15s, transform .08s; }
+  .screen button:hover:not(:disabled) { background: #20344e; border-color: var(--haze); }
+  .screen button:active:not(:disabled) { transform: translateY(1px); }
+  .screen button:focus-visible, .screen input:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
+  .screen button:disabled { cursor: default; opacity: .5; }
+  /* the one thing to press: deck-crew yellow with a clipped corner */
+  .screen button.go { background: var(--signal); border-color: var(--signal); color: #1a1204; font-weight: 800; font-style: italic; font-size: 22px; padding: 12px 30px; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); }
+  .screen button.go:hover:not(:disabled) { background: #ffc83d; }
+  .screen button.go small { display: block; font: 700 14px var(--face); opacity: .72; margin-top: 2px; }
+  h2 { font: 800 italic clamp(26px, 5vw, 38px)/1.05 var(--face); }
+  h3 { font: 800 italic 22px/1.1 var(--face); }
+  p { line-height: 1.45; max-width: 62ch; }
+  .bar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 14px; padding: max(10px, env(safe-area-inset-top)) 0 10px; background: linear-gradient(rgba(7,13,21,.98) 70%, rgba(7,13,21,0)); }
+  .bar h2 { flex: 1; }
+  .coins { display: inline-flex; align-items: center; gap: 7px; font: 800 20px var(--face); color: var(--signal); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .coins::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff0b8, var(--signal) 55%, #9a6b06); box-shadow: inset 0 0 0 2px rgba(90,60,0,.55); }
+  #briefing { padding-bottom: 0; }
+  .foot { position: sticky; bottom: 0; z-index: 3; display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: auto; padding: 16px 0 max(10px, env(safe-area-inset-bottom)); background: linear-gradient(rgba(7,13,21,0), #070d15 26%); }
+
+  /* title: the jets own the picture, the menu sits to one side */
+  #menu { align-items: flex-start; justify-content: flex-end; gap: 0; padding-bottom: max(14px, env(safe-area-inset-bottom));
+    background: linear-gradient(90deg, rgba(7,13,21,.82) 0, rgba(7,13,21,.5) 340px, rgba(7,13,21,0) 560px); }
+  #menu > * { width: min(390px, 100%); }
+  #menu .top { position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: auto; display: flex; gap: 12px; align-items: center; }
+  .logo { font: 400 clamp(46px, 13vw, 78px)/.95 var(--stencil); letter-spacing: .01em; text-shadow: 0 3px 18px rgba(0,0,0,.55); white-space: nowrap; margin: auto 0 0; }
+  .tag { font-size: 18px; margin: 4px 0 14px; text-shadow: 0 1px 6px #000; }
+  #menu button.go { text-align: left; }
+  .nav { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .screen .nav button { display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; text-align: left; min-height: 74px; padding: 8px 10px; position: relative; overflow: hidden; }
+  .nav button img { position: absolute; right: -6px; top: -4px; width: 62%; height: 78%; object-fit: contain; object-position: right top; pointer-events: none; }
+  .nav button img.map { right: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: .42; }
+  .nav button b, .nav button small { position: relative; text-shadow: 0 1px 4px #000; }
+  .nav button small { font: 500 13px var(--face); color: var(--haze); }
+  @media (max-height: 460px) {
+    .logo { font-size: 46px; }
+    .tag { font-size: 15px; margin: 2px 0 8px; }
+    .screen .nav button { min-height: 58px; }
+    #menu button.go { padding-block: 8px; }
+  }
+  @media (max-width: 620px) {
+    #menu { background: linear-gradient(rgba(7,13,21,.5) 0, rgba(7,13,21,0) 26%, rgba(7,13,21,0) 52%, rgba(7,13,21,.9) 76%); align-items: center; }
+    .logo { position: absolute; top: 52px; left: 16px; margin: 0; width: auto !important; }
+    .tag { text-align: left; }
+  }
+
+  /* mission board */
+  .grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)); }
+  .screen .mission { display: flex; flex-direction: column; text-align: left; padding: 0; overflow: hidden; position: relative; }
+  .mission .pic { position: relative; aspect-ratio: 8 / 5; background: #0d1622; }
+  .mission .pic > img:first-child { width: 100%; height: 100%; object-fit: cover; }
+  .mission .num { position: absolute; left: 8px; top: 2px; font: 400 34px var(--stencil); text-shadow: 0 2px 6px #000, 0 0 2px #000; }
+  .mission .patch { position: absolute; right: 6px; bottom: -12px; width: 56px; filter: drop-shadow(0 3px 4px rgba(0,0,0,.7)); }
+  .mission .txt { padding: 9px 10px 10px; }
+  .mission b { display: block; font-size: 18px; }
+  .mission small { display: block; font: 500 13px/1.3 var(--face); color: var(--haze); margin-top: 2px; }
+  .screen .mission.done { border-color: rgba(242,179,31,.6); }
+  .screen .mission.next { border-color: var(--signal); box-shadow: 0 0 0 2px var(--signal); }
+  .screen .mission:disabled .pic > img:first-child { filter: grayscale(1) brightness(.45); }
+  .screen .mission:disabled { opacity: .75; }
+
+  /* briefing */
+  .brief { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 10fr); gap: 18px; align-items: start; }
+  .chart { border: 1px solid var(--line); border-top: 6px solid var(--haze); background: #0d1622; }
+  .chart img { width: 100%; max-width: none; }
+  .chart figcaption { padding: 7px 10px; font-size: 14px; color: var(--haze); }
+  .orders { display: flex; flex-direction: column; gap: 12px; }
+  dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px 14px; border-block: 1px solid var(--line); padding: 10px 0; }
+  dt { font-size: 13px; color: var(--haze); }
+  dd { font: 700 17px/1.2 var(--face); }
+  .foes { display: flex; flex-wrap: wrap; gap: 8px; }
+  .foe { width: 112px; background: linear-gradient(#24364f, #111c2a); border-bottom: 3px solid var(--ordnance); text-align: center; font: 700 14px var(--face); padding-bottom: 4px; }
+  .foe img { width: 100%; }
+  @media (max-width: 720px) { .brief { grid-template-columns: 1fr; } }
+  @media (max-height: 460px) and (min-width: 721px) { .chart img { height: 54vh; object-fit: contain; } }
+
+  /* stores: each item photographed on a lit hangar floor */
+  .shelf { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(212px, 1fr)); }
+  .shelf h3 { grid-column: 1 / -1; margin-top: 8px; border-bottom: 2px solid var(--line); padding-bottom: 5px; }
+  .kit { display: flex; flex-direction: column; background: var(--deck); border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+  .kit .pic { aspect-ratio: 7 / 4; background: radial-gradient(ellipse 72% 30% at 50% 88%, rgba(0,0,0,.55), transparent), radial-gradient(circle at 50% 18%, #46617f, #1a2a3e 58%, #0f1927); }
+  .kit .pic img { width: 100%; height: 100%; object-fit: contain; }
+  .kit .txt { flex: 1; padding: 9px 11px; }
+  .kit b { font-size: 18px; }
+  .kit small { display: block; font: 500 14px/1.35 var(--face); color: var(--haze); margin-top: 2px; }
+  .kit .act { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 11px 11px; min-height: 52px; font-size: 14px; color: var(--haze); }
+  .kit.on { border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); }
+  .screen .kit button.buy { flex: 1; background: var(--signal); border-color: var(--signal); color: #1a1204; font-weight: 800; }
+  .screen .kit button.buy:disabled { background: transparent; border-color: var(--line); color: var(--haze); opacity: 1; }
+  .owned { font: 400 19px var(--stencil); color: #7fd6a0; }
+  .step { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .screen .step button { width: 42px; height: 38px; padding: 0; font-size: 22px; }
+  .step output { min-width: 20px; text-align: center; font: 800 19px var(--face); color: var(--chalk); }
+
+  /* narrow phones: picture beside the words, so several items fit on a screen */
+  @media (max-width: 520px) {
+    .kit { display: grid; grid-template-columns: 38% minmax(0, 1fr); grid-template-rows: 1fr auto; }
+    .kit .pic { grid-row: 1 / 3; aspect-ratio: auto; min-height: 112px; position: relative; }
+    .kit .pic img { position: absolute; inset: 0; }
+    .kit .act { min-height: 48px; flex-wrap: wrap; }
+  }
+
+  .gauge { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  #weight { flex: 1; min-width: 180px; max-width: 420px; height: 16px; background: #0d1622; border: 1px solid var(--line); position: relative; }
+  #weightfill { position: absolute; inset: 1px auto 1px 1px; background: repeating-linear-gradient(90deg, var(--signal) 0 calc(var(--notch) - 2px), transparent 0 var(--notch)); transition: width .2s; }
+  #weighttext { font: 700 16px var(--face); font-variant-numeric: tabular-nums; }
+  #arm { display: flex; flex-direction: column; gap: 10px; }
+  .note { font: 500 14px/1.4 var(--face); color: var(--haze); }
+  .screen > .note { max-width: min(980px, 100%); }
+
+  /* how to fly */
+  .help { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px 28px; }
+  .help h3 { margin-bottom: 8px; }
+  .help ul { list-style: none; display: grid; gap: 6px; }
+  .help li, .keys li { display: flex; gap: 10px; align-items: baseline; line-height: 1.35; }
+  kbd { flex: none; min-width: 34px; text-align: center; font: 700 14px var(--face); padding: 2px 7px; border-radius: 4px; background: linear-gradient(#35465e, #1b2839); box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 2px 0 #060b12; }
+  .screen .switch { display: flex; align-items: center; gap: 10px; padding: 8px 0; font-weight: 700; cursor: pointer; }
+  .switch input { appearance: none; -webkit-appearance: none; width: 46px; height: 26px; border-radius: 13px; background: #26364d; border: 1px solid var(--line); position: relative; cursor: pointer; flex: none; }
+  .switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--haze); transition: left .15s; }
+  .switch input:checked { background: var(--signal); }
+  .switch input:checked::after { left: 23px; background: #1a1204; }
+
+  /* pause and results sit over the frozen game */
+  #pausemenu, #result { justify-content: safe center; background: rgba(7,13,21,.8); padding-block: 14px; }
+  .sheet { display: flex; flex-direction: column; gap: 14px; width: min(620px, 100%) !important; background: var(--deck); border: 1px solid var(--line); border-top: 6px solid var(--signal); padding: 18px 20px; }
+  .sheet .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+  .keys { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 12px; }
+  .outcome { display: flex; gap: 18px; align-items: center; }
+  #rpatch { width: 128px; flex: none; filter: drop-shadow(0 6px 10px rgba(0,0,0,.6)); animation: stamp .45s cubic-bezier(.2,1.4,.4,1) both; }
+  @keyframes stamp { from { transform: scale(1.8) rotate(-14deg); opacity: 0; } }
+  #rtitle { font: 400 clamp(28px, 6vw, 44px)/1 var(--stencil); margin-bottom: 8px; }
+  #result.lost .sheet { border-top-color: var(--ordnance); }
+  #result.lost #rtitle { color: #ff6a5e; }
+  table { border-collapse: collapse; font-size: 16px; width: 100%; }
+  td { padding: 3px 0; text-align: left; border-bottom: 1px solid var(--line); }
+  td + td { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+  tr.total td { font: 800 italic 21px var(--face); color: var(--signal); border-bottom: 0; padding-top: 8px; }
+  #sharetext { user-select: text; -webkit-user-select: text; font-size: 14px; }
+  @media (max-height: 460px) {
+    #rpatch { width: 92px; }
+    .sheet { gap: 9px; padding: 12px 16px; }
+    table { font-size: 14px; columns: 2; }
+    td { padding: 1px 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .screen *, .screen button { transition: none !important; animation: none !important; } }
   /* Cockpit hardware: keys, guarded buttons, the stick grip and twin throttles. */
   #controls button { position: fixed; touch-action: none; width: 58px; height: 58px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
     font: 800 11px/1.05 ui-monospace, Menlo, monospace; letter-spacing: .03em; color: #e8eef7; text-shadow: 0 1px 1px #000; border-radius: 10px; border: 2px solid #737d8d;
@@ -93,8 +219,6 @@
   #controls button[data-action=view] { right: 64px; }
   #controls button[data-action=gear] { right: 120px; }
   #controls button#autobtn { right: 176px; top: 8px; width: 62px; height: 48px; border-color: #6fc3ff; font-size: 10px; }
-  #arm { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; flex-shrink: 0; }
-  #sharetext { user-select: text; -webkit-user-select: text; font-size: 14px; }
   #context { position: fixed; left: max(10px, env(safe-area-inset-left)); top: 122px; display: flex; flex-direction: column; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 4px; max-height: max(104px, calc(100vh - 280px)); }
   #controls #context button { position: static; width: auto; min-width: 62px; height: 32px; flex-direction: row; justify-content: flex-start; gap: 6px; padding: 0 9px; border-radius: 7px; }
   #controls #context button::before { width: 7px; height: 7px; border-radius: 50%; }
@@ -136,51 +260,90 @@
 </div>
 
 <section id="menu" class="screen">
-  <h1>SKY STRIKE</h1>
-  <p>Take off. Fight. Bring it home.</p>
-  <div class="row"><span id="coins" class="coins"></span><button id="openstore" class="primary">Store</button></div>
-  <div id="rounds"></div>
-  <small>Practice (always open)</small>
-  <div id="drills" class="row"></div>
-  <div class="row"><button id="daily" class="primary">Daily challenge</button><small id="dailyinfo"></small></div>
-  <div class="row">
-    <button id="sound">Sound: on</button>
-    <label><input type="checkbox" id="invert"> Invert pitch (push up to climb)</label>
-    <label><input type="checkbox" id="killcam"> Kill cam</label>
-  </div>
-  <small><b>Touch:</b> left stick flies (pull down to climb), right slider is throttle, top of the slider is afterburner. Turn your phone sideways.<br>
-  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, R drop tanks, C view, G gear, B brake, L auto-land, H tailhook, F wingman orders, V refuelling probe, E (twice) eject, P pause.<br><b>Carrier:</b> full throttle to launch. To land: gear and hook down, keep the orange ball level with the green bar, and stay on power until you stop.<br><b>Refuelling:</b> probe out, match the tanker's speed, and fly into the basket. It draws you in when you are close.</small>
+  <div class="top"><span id="coins" class="coins"></span><button id="sound">Sound on</button></div>
+  <h1 class="logo">Sky Strike</h1>
+  <p class="tag">Launch, fight, and bring the jet home.</p>
+  <button id="continue" class="go">Fly</button>
+  <nav class="nav">
+    <button id="openmissions"><img alt="" hidden onload="this.hidden=false"><b>Missions</b><small></small></button>
+    <button id="openstore"><img alt="" hidden onload="this.hidden=false"><b>Store</b><small>Weapons and defenses</small></button>
+    <button id="daily"><img alt="" class="map" hidden onload="this.hidden=false"><b>Daily challenge</b><small id="dailyinfo"></small></button>
+    <button id="openhelp"><img alt="" hidden onload="this.hidden=false"><b>How to fly</b><small>Controls and settings</small></button>
+  </nav>
+</section>
+<section id="missions" class="screen" hidden>
+  <header class="bar"><button data-home>Back</button><h2>Missions</h2><span class="coins" data-coins></span></header>
+  <div id="rounds" class="grid"></div>
+  <h3>Practice</h3>
+  <div id="drills" class="grid"></div>
 </section>
 <section id="briefing" class="screen" hidden>
-  <h2 id="btitle"></h2>
-  <p id="btext"></p>
-  <small id="binfo"></small>
-  <div id="arm">
-  <h3>Arm your jet</h3>
-  <div id="weight"><div id="weightfill"></div><span id="weighttext"></span></div>
-  <small>Heavier loads accelerate and turn worse (up to 12%). Ammo is restocked free every sortie.</small>
-  <div id="loadout" class="cards"></div>
+  <header class="bar"><button id="back">Back</button><h2 id="btitle"></h2><span class="coins" data-coins></span></header>
+  <div class="brief">
+    <figure class="chart"><img id="bchart" alt="Chart of the mission area"><figcaption id="bplan"></figcaption></figure>
+    <div class="orders">
+      <p id="btext"></p>
+      <dl id="binfo"></dl>
+      <div id="bfoes" class="foes"></div>
+    </div>
   </div>
-  <div class="row sticky"><button id="back">Back</button><button id="bstore">Store</button><button id="fly" class="primary">Take off</button></div>
+  <div id="arm">
+    <h3>Arm your jet</h3>
+    <div class="gauge"><div id="weight"><div id="weightfill"></div></div><span id="weighttext"></span></div>
+    <p class="note">Heavier loads accelerate and turn worse, up to 12%. Ammunition is restocked free for every sortie.</p>
+    <div id="loadout" class="shelf"></div>
+  </div>
+  <div class="foot"><button id="bstore">Store</button><button id="fly" class="go">Take off</button></div>
 </section>
 <section id="store" class="screen" hidden>
-  <h2>STORE</h2>
-  <span id="storecoins" class="coins"></span>
-  <small>Win rounds to earn coins. Fly fast, save fuel and ammo, protect the hull. Purchases are permanent.</small>
-  <div id="shop" class="cards"></div>
-  <div class="row sticky"><button id="closestore" class="primary">Done</button></div>
+  <header class="bar"><button id="closestore">Back</button><h2>Store</h2><span id="storecoins" class="coins"></span></header>
+  <p class="note">Win missions to earn coins. Fly fast, save fuel and ammunition, and protect the hull. Purchases are permanent.</p>
+  <div id="shop" class="shelf"></div>
+</section>
+<section id="help" class="screen" hidden>
+  <header class="bar"><button data-home>Back</button><h2>How to fly</h2></header>
+  <div class="help">
+    <div>
+      <h3>Settings</h3>
+      <label class="switch"><input type="checkbox" id="invert">Invert pitch (push up to climb)</label>
+      <label class="switch"><input type="checkbox" id="killcam">Kill cam</label>
+      <h3>Touch</h3>
+      <p>The left stick flies; pull down to climb. The right lever is the throttle, and the very top of it is afterburner. Turn your phone sideways for the full cockpit.</p>
+    </div>
+    <div>
+      <h3>Keyboard</h3>
+      <ul>
+        <li><kbd>Arrows</kbd>Fly</li><li><kbd>W</kbd><kbd>S</kbd>Throttle</li><li><kbd>Space</kbd>Fire</li><li><kbd>Q</kbd>Change weapon</li><li><kbd>T</kbd>Change target</li>
+        <li><kbd>X</kbd>Flares</li><li><kbd>R</kbd>Drop the tanks</li><li><kbd>G</kbd>Landing gear</li><li><kbd>B</kbd>Speed brake</li><li><kbd>C</kbd>Change view</li>
+        <li><kbd>L</kbd>Auto-land</li><li><kbd>H</kbd>Tailhook</li><li><kbd>F</kbd>Wingman orders</li><li><kbd>V</kbd>Refuelling probe</li><li><kbd>E</kbd>Eject (press twice)</li><li><kbd>P</kbd>Pause</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Carrier</h3>
+      <p>Full throttle to launch. To land, put the gear and hook down, keep the orange ball level with the green bar, and stay on power until you stop.</p>
+      <h3 style="margin-top:14px">Refuelling</h3>
+      <p>Put the probe out, match the tanker's speed and fly into the basket. It draws you in when you are close.</p>
+    </div>
+  </div>
 </section>
 <section id="pausemenu" class="screen" hidden>
-  <h2>PAUSED</h2>
-  <small>Arrows fly &middot; W/S throttle &middot; Space fire &middot; Q weapon &middot; T target<br><b>X flares &middot; R drop tanks</b> &middot; G gear &middot; B brake &middot; C view &middot; L auto-land<br>H hook &middot; F wingman &middot; V probe &middot; E eject</small>
-  <div class="row"><button id="resume" class="primary">Resume</button><button id="restart">Restart</button><button id="quit">Menu</button></div>
+  <div class="sheet">
+    <h2>Paused</h2>
+    <ul class="keys">
+      <li><kbd>Arrows</kbd>Fly</li><li><kbd>W</kbd><kbd>S</kbd>Throttle</li><li><kbd>Space</kbd>Fire</li><li><kbd>Q</kbd>Weapon</li><li><kbd>T</kbd>Target</li><li><kbd>X</kbd>Flares</li>
+      <li><kbd>R</kbd>Drop tanks</li><li><kbd>G</kbd>Gear</li><li><kbd>B</kbd>Brake</li><li><kbd>C</kbd>View</li><li><kbd>L</kbd>Auto-land</li><li><kbd>H</kbd>Hook</li>
+      <li><kbd>F</kbd>Wingman</li><li><kbd>V</kbd>Probe</li><li><kbd>E</kbd>Eject</li>
+    </ul>
+    <div class="row"><button id="quit">Quit to menu</button><button id="restart">Restart</button><button id="resume" class="go">Resume</button></div>
+  </div>
 </section>
 <section id="result" class="screen" hidden>
-  <h2 id="rtitle"></h2>
-  <p id="rtext"></p>
-  <p id="sharetext" hidden></p>
-  <table id="pay"></table>
-  <div class="row"><button id="home">Menu</button><button id="rstore">Store</button><button id="retry">Fly again</button><button id="share" hidden>Copy result</button><button id="next" class="primary">Next round</button></div>
+  <div class="sheet">
+    <div class="outcome"><img id="rpatch" alt="Mission patch"><div><h2 id="rtitle"></h2><p id="rtext"></p></div></div>
+    <p id="sharetext" hidden></p>
+    <table id="pay"></table>
+    <div class="row"><button id="home">Menu</button><button id="rstore">Store</button><button id="retry">Fly again</button><button id="share" hidden>Copy result</button><button id="next" class="go">Next mission</button></div>
+  </div>
 </section>
 <script>/*__BUNDLE__*/</script>
 </body>

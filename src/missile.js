@@ -86,6 +86,17 @@ const KINDS = {
       ...fins(R, [[0, 0.95], [0.22, 1.38], [0.22, 1.55], [0, 1.55]], 0x8a8f86, 0.018),
     ];
   },
+  // short and stubby with long body strakes and big tail fins, for the dogfight missile
+  viper: () => {
+    const R = 0.11, body = 0xd4d8dc;
+    return [
+      ...nose(-1.2, -1.05, R * 0.9, 0.5, 0x0e1c2a), tube(-1.05, R * 0.9, -1.0, R, 0x9aa0a6),
+      tube(-1.0, R, -0.6, R, body), tube(-0.6, R * 1.02, -0.52, R * 1.02, 0xe0b41e), tube(-0.52, R, 0.45, R, body),
+      tube(0.45, R * 1.02, 0.52, R * 1.02, 0x7a4a26), tube(0.52, R, 1.15, R, body), ...nozzle(1.15, R),
+      ...fins(R, [[0, -0.5], [0.055, -0.25], [0.055, 0.6], [0, 0.66]], 0x444b54),
+      ...fins(R, [[0, 0.75], [0.21, 1.02], [0.21, 1.16], [0, 1.14]], 0x444b54, 0.018),
+    ];
+  },
   // small folding-fin rocket for the swarm pod
   rocket: () => {
     const R = 0.075, body = 0x55604a;
@@ -118,8 +129,8 @@ function plume(radius, length, near, far) {
   }));
 }
 
-export const kindOf = (stats, hostile) => (hostile ? 'hostile' : stats.count ? 'rocket' : stats.name === 'LONGBOW' ? 'amraam' : 'sidewinder');
-const TAIL = { sidewinder: 1.5, amraam: 1.82, hostile: 1.63, rocket: 0.98 };
+export const kindOf = (stats, hostile) => (hostile ? 'hostile' : stats.count ? 'rocket' : stats.name === 'LONGBOW' ? 'amraam' : stats.name === 'VIPER' ? 'viper' : 'sidewinder');
+const TAIL = { viper: 1.16, sidewinder: 1.5, amraam: 1.82, hostile: 1.63, rocket: 0.98 };
 
 /** A missile in flight, with its motor burning. */
 export function makeFlyingMissile(kind) {

@@ -402,5 +402,5 @@ export function createWorld(canvas) {
     camera.updateProjectionMatrix();
   }
 
-  return { camera, update, explode: combat.explode, resize, spark: combat.hit };
+  return { renderer, camera, update, explode: combat.explode, resize, spark: combat.hit };
 }
