@@ -93,15 +93,73 @@ export function createHud(canvas) {
     line([[x, y - 7], [x + 5, y + 5], [x - 5, y + 5], [x, y - 7]]);
   }
 
+  /** The combiner glass in the cockpit view. */
+  function glassBox(dashTop) {
+    const narrow = W < 620, half = narrow ? W * 0.4 : Math.min(W * 0.2, H * 0.42);
+    const y = H * (narrow ? 0.22 : 0.13);
+    return { half, x: W / 2 - half, y, w: half * 2, h: (narrow ? dashTop - 16 : dashTop) - y };
+  }
+
+  /** Pitch ladder, fixed to the real horizon outside. */
+  function ladder(g, camera, att, glass, from) {
+    const h = att.heading, along = [Math.sin(h), -Math.cos(h)], across = [Math.cos(h), Math.sin(h)];
+    ctx.save();
+    ctx.beginPath(); ctx.rect(glass.x + 34, from, glass.w - 68, glass.y + glass.h - 10 - from); ctx.clip();
+    const at = (el, side) => {
+      const c = Math.cos(el), s = Math.tan(side);
+      return project(new THREE.Vector3(along[0] * c + across[0] * s, Math.sin(el), along[1] * c + across[1] * s).multiplyScalar(1000).add(camera.position), camera);
+    };
+    for (let deg = -60; deg <= 60; deg += 10) {
+      const el = (deg * Math.PI) / 180, outer = deg ? 0.1 : 0.22;
+      ctx.setLineDash(deg < 0 ? [5, 4] : []);
+      for (const d of [-1, 1]) {
+        const a = at(el, 0.045 * d), b = at(el, outer * d);
+        if (a.behind || b.behind) continue;
+        const tick = deg > 0 ? 5 : deg < 0 ? -5 : 0, len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        const nx = (-(b.y - a.y) / len) * d, ny = ((b.x - a.x) / len) * d; // toward the horizon
+        line([[a.x, a.y], [b.x, b.y], [b.x + nx * tick, b.y + ny * tick]], 'rgba(83,255,154,.75)', 1.3);
+        if (deg) text(String(Math.abs(deg)), b.x + d * 9, b.y, 9, 'rgba(83,255,154,.85)');
+      }
+    }
+    ctx.restore();
+  }
+
+  function headingTape(att, y, half) {
+    const hdg = ((att.heading * 180) / Math.PI + 360) % 360, per = half / 24;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(W / 2 - half, y - 14, half * 2, 30); ctx.clip();
+    for (let d = Math.ceil((hdg - 26) / 5) * 5; d <= hdg + 26; d += 5) {
+      const x = W / 2 + (d - hdg) * per;
+      line([[x, y + 3], [x, y + (d % 10 ? 6 : 9)]], GREEN, 1.3);
+      if (d % 10 === 0 && Math.abs(x - W / 2) > 20) text(String(((d + 360) % 360) / 10).padStart(2, '0'), x, y - 4, 10);
+    }
+    ctx.restore();
+    ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(W / 2 - 18, y - 12, 36, 15);
+    line([[W / 2 - 18, y - 12], [W / 2 + 18, y - 12], [W / 2 + 18, y + 3], [W / 2 - 18, y + 3], [W / 2 - 18, y - 12]], GREEN, 1);
+    text(String(Math.round(hdg) % 360).padStart(3, '0'), W / 2, y - 4.5, 11);
+    line([[W / 2 - 4, y + 13], [W / 2, y + 8], [W / 2 + 4, y + 13]], GREEN, 1.5);
+  }
+
+  /** A boxed figure that points at the middle of the HUD, as airspeed and altitude do. */
+  function window_(value, unit, x, y, dir) {
+    const w = 27, pts = [[x - w, y - 10], [x + w, y - 10], [x + w, y + 10], [x - w, y + 10]];
+    if (dir > 0) pts.splice(2, 0, [x + w + 7, y]); else pts.push([x - w - 7, y]);
+    ctx.fillStyle = 'rgba(0,0,0,.28)';
+    ctx.beginPath(); pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py))); ctx.fill();
+    line([...pts, pts[0]], GREEN, 1.3);
+    text(value, x, y, 14);
+    text(unit, x, y - 17, 9);
+  }
+
   /** Glideslope ball and line-up, plus the landing signal officer's calls. */
-  function meatball(g) {
+  function meatball(g, glassMid) {
     const p = g.plane;
     if (g.round.to !== 'carrier' || g.phase !== 'return' || p.onGround) return;
     const { s, off } = toLanding(p.pos), d = LANDING.aim - s, deck = deckState(g);
     if (d < 0 || d > 4000 || Math.abs(off) > 700) return;
     const tol = Math.max(6, d * 0.02);
     const err = (p.pos.y - (deckY(CARRIER.z, deck.t, deck.sea) + FLIGHT.gearHeight + d * LANDING.slope)) / tol;
-    const x = W < 620 ? 34 : W * 0.29, y = H * 0.45, clamp = (v) => Math.max(-1, Math.min(1, v));
+    const x = W < 620 ? 34 : glassMid ?? W * 0.29, y = H * 0.45, clamp = (v) => Math.max(-1, Math.min(1, v));
     ctx.fillStyle = 'rgba(0,0,0,.55)';
     ctx.fillRect(x - 24, y - 52, 48, 104);
     line([[x - 22, y], [x - 9, y]], GREEN, 5);
@@ -256,21 +314,30 @@ export function createHud(canvas) {
     const dashTop = inside ? dashLayout(W, H).top : H;
     floor = Math.min(dashTop, H * 0.8);
     const inDash = inside && W >= 620;
-    if (inside) cockpit.draw(g, att, W, H, (x, y, R) => radar(g, att, x, y, R));
+    if (inside) cockpit.draw(g, att, W, H);
 
     const compact = H < 500;
     const ly = H * 0.34;
-    const lx = Math.max(W * 0.17, 142); // clear of the buttons down the left edge
-    text(`SPD ${Math.round(p.speed * 1.94)} kt`, lx, ly, compact ? 14 : 18);
-    text(`ALT ${Math.round(p.pos.y - FLIGHT.gearHeight)} m`, W * 0.79, ly, compact ? 14 : 18);
-    text(`V/S ${Math.round(p.vspeed)}`, W * 0.79, ly + 20, 11);
     const pull = 1 + 6.5 * Math.abs(p.stick.pitch) * Math.min(1, Math.max(0, (p.speed - 80) / 150));
-    text(`M ${mach(p).toFixed(2)}`, lx, ly + 35, 11);
-    if (!p.onGround) text(`G ${pull.toFixed(1)}`, W * 0.79, ly + 35, 11, pull > 6.5 ? AMBER : GREEN);
-    text(`THR ${p.throttle > 0.92 ? 'AB' : Math.round(p.throttle * 100) + '%'}`, lx, ly + 20, 11, p.throttle > 0.92 ? AMBER : GREEN);
-    const hdg = Math.round((att.heading * 180) / Math.PI + 360) % 360;
+    const glass = inside ? glassBox(dashTop) : null;
+    // inside, the figures sit on the HUD glass; outside, they flank the jet
+    const lx = glass ? glass.x + 36 : Math.max(W * 0.17, 142), rx = glass ? glass.x + glass.w - 36 : W * 0.79;
     const top = W < 620 ? 190 : 42;
-    text(`HDG ${String(hdg).padStart(3, '0')}`, W / 2, top + 20, 13);
+    if (glass) {
+      ladder(g, camera, att, glass, top + 40);
+      headingTape(att, top + 24, glass.half * 0.72);
+      window_(String(Math.round(p.speed * 1.94)), 'KT', lx, ly, 1);
+      window_(String(Math.round(p.pos.y - FLIGHT.gearHeight)), 'ALT M', rx, ly, -1);
+    } else {
+      const hdg = Math.round((att.heading * 180) / Math.PI + 360) % 360;
+      text(`SPD ${Math.round(p.speed * 1.94)} kt`, lx, ly, compact ? 14 : 18);
+      text(`ALT ${Math.round(p.pos.y - FLIGHT.gearHeight)} m`, rx, ly, compact ? 14 : 18);
+      text(`HDG ${String(hdg).padStart(3, '0')}`, W / 2, top + 20, 13);
+    }
+    text(`V/S ${Math.round(p.vspeed)}`, rx, ly + 21, 11);
+    if (!p.onGround) text(`G ${pull.toFixed(1)}`, rx, ly + 35, 11, pull > 6.5 ? AMBER : GREEN);
+    text(`THR ${p.throttle > 0.92 ? 'AB' : Math.round(p.throttle * 100) + '%'}`, lx, ly + 21, 11, p.throttle > 0.92 ? AMBER : GREEN);
+    text(`M ${mach(p).toFixed(2)}`, lx, ly + 35, 11);
     text(objectiveText(g), W / 2, top, compact || W < 620 ? 13 : 16, '#fff');
 
     const bar = (label, val, y, color) => {
@@ -303,7 +370,7 @@ export function createHud(canvas) {
     const lift = g.tanker && g.plane.probe ? 18 : 0; // the refuelling hints take two lines
     if (callT > 0) text(call, W / 2, Math.min(H * 0.57, floor - 49 - lift), 13, callColor);
 
-    meatball(g);
+    meatball(g, glass ? glass.x - 22 : undefined);
     if (!inDash) radar(g, att, ...radarSpot());
 
     warnings(g).forEach(([msg, color, blink], i) => {

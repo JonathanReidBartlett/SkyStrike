@@ -2,7 +2,7 @@ import { createWorld } from './world.js';
 import { createHud } from './hud.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
-import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares, jettisonTanks, eject, skipCam, toggleHook, deckState } from './game.js';
+import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares, jettisonTanks, eject, skipCam, toggleHook, deckState, currentWeapon } from './game.js';
 import { orderWingman, ORDERS, CALLSIGN } from './wingman.js';
 import { toggleProbe } from './tanker.js';
 import { newRival, recordRival } from './rival.js';
@@ -10,6 +10,7 @@ import { autoland } from './autopilot.js';
 import { getRound, WEATHER, CAMPAIGN_LENGTH, DRILLS } from './config.js';
 import { THEMES } from './terrain.js';
 import * as shop from './arsenal.js';
+import { SHORT } from './cockpit.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'skystrike-save-v1';
@@ -284,6 +285,21 @@ $('invert').onchange = (e) => { save.invert = e.target.checked; persist(); };
 $('killcam').onchange = (e) => { save.killcam = e.target.checked; persist(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && !paused) action('pause'); });
 
+/** Keep the lamps and little readouts on the cockpit keys current. */
+function panelLamps() {
+  const p = game.plane, set = (id, cls, on) => $(id).classList.toggle(cls, !!on);
+  set('gearbtn', 'down', p.gear);
+  set('gearbtn', 'transit', p.gearPos > 0 && p.gearPos < 1);
+  set('probebtn', 'on', p.probe);
+  set('hookbtn', 'on', p.hook);
+  set('autobtn', 'on', auto);
+  const label = (id, value) => { if ($(id).dataset.sub !== value) $(id).dataset.sub = value; };
+  const key = currentWeapon(game);
+  label('flarebtn', String(game.flares));
+  label('wpnbtn', SHORT[key] ?? '--');
+  label('tgtbtn', game.target ? `${(game.target.pos.distanceTo(p.pos) / 1000).toFixed(1)}km` : '---');
+}
+
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
@@ -320,6 +336,7 @@ function frame(now) {
   world.update(game, view, step);
   $('ejectbtn').hidden = !(game.dying || (game.plane.hp < 45 || game.plane.fuel < 8) && game.phase !== 'ejected');
   $('tankbtn').hidden = !game.plane.tanks;
+  panelLamps();
   hud.draw(game, world.camera, view, dt, { auto, keys: hasKeyboard });
   audio.update(game, dt);
   if (game.phase === 'won' || game.phase === 'failed') {

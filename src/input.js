@@ -9,6 +9,8 @@ export function createInput(onAction, settings) {
   const setThrottle = (v) => {
     state.throttle = Math.min(1, Math.max(0, v));
     fill.style.height = `${state.throttle * 100}%`;
+    thr.style.setProperty('--v', state.throttle);
+    thr.classList.toggle('ab', state.throttle > 0.92);
   };
   function moveStick(e) {
     const r = stick.getBoundingClientRect(), R = r.width / 2;
@@ -16,7 +18,8 @@ export function createInput(onAction, settings) {
     const d = Math.hypot(x, y);
     if (d > 1) { x /= d; y /= d; }
     state.sx = x; state.sy = y;
-    knob.style.transform = `translate(${x * R * 0.6}px, ${y * R * 0.6}px)`;
+    // the grip leans the way it's pushed
+    knob.style.transform = `translate(${x * R * 0.4}px, ${y * R * 0.32}px) rotate(${x * 16}deg) scaleY(${1 - y * 0.08})`;
   }
   const releaseStick = () => { stickId = null; state.sx = state.sy = 0; knob.style.transform = ''; };
   stick.addEventListener('pointerdown', (e) => { stickId = e.pointerId; stick.setPointerCapture(e.pointerId); moveStick(e); });
