@@ -40,6 +40,8 @@ Round ladder, weapons, enemies and weather are all tuned in `src/config.js`.
 
 ## What's in the missions
 
+- **Skies:** each mission has its own cloud types and cover (cumulus to thunderheads, cirrus, mackerel sky, overcast,
+  or none), with the sun by day and the moon and stars by night. Recipes are in `src/skies.js`.
 - **Cockpit view:** a Super Hornet style dash with a moving-map situation page, stores page, attitude display, caution
   lights and an approach (AOA) indexer; a HUD with heading tape and pitch ladder; stick, throttles and switches.
   Wide screens add engine/fuel and standby instruments; upright phones keep a simple dash.

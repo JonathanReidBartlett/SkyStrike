@@ -12,6 +12,8 @@ import { makeGroundTarget } from './targets.js';
 import { fromLanding, LANDING, CARRIER } from './bases.js';
 import { makeTankerModel } from './tankerModel.js';
 import { wingUp } from './wingman.js';
+import { createSky } from './sky.js';
+import { skyFor } from './skies.js';
 
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 const glow = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, fog: false });
@@ -76,22 +78,7 @@ export function createWorld(canvas) {
   scene.add(seaGates);
   let carrier = null;
 
-  // Clouds: puffs that wrap around the player
-  const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
-  const puff = new THREE.IcosahedronGeometry(1, 1);
-  const clouds = [];
-  for (let i = 0; i < 120; i++) {
-    const cl = new THREE.Group();
-    for (let j = 0; j < 5; j++) {
-      const m = new THREE.Mesh(puff, cloudMat);
-      m.position.set((j - 2) * 90, Math.random() * 40, Math.random() * 120 - 60);
-      m.scale.set(110 + Math.random() * 80, 45 + Math.random() * 30, 100);
-      cl.add(m);
-    }
-    cl.position.set((Math.random() - 0.5) * 24000, 1100 + Math.random() * 1500, (Math.random() - 0.5) * 24000);
-    clouds.push(cl);
-    scene.add(cl);
-  }
+  const heavens = createSky(scene);
 
   const rainGeo = new THREE.BufferGeometry();
   const drops = new Float32Array(900 * 6);
@@ -173,16 +160,13 @@ export function createWorld(canvas) {
 
   const fx = createFx(scene);
   let weather = null, flash = 0, game0 = null;
-  const skyColor = new THREE.Color();
+  const skyColor = new THREE.Color(), white3 = new THREE.Color(0xffffff);
   function setWeather(w) {
     weather = w;
     skyColor.set(w.sky);
     scene.background = skyColor.clone();
     scene.fog = new THREE.Fog(w.sky, w.fog * 0.15, w.fog);
-    sun.intensity = 2.2 * w.light;
     hemi.intensity = 1.4 * w.light + 0.15;
-    cloudMat.color.set(w.light < 0.65 ? 0x8b93a3 : 0xffffff);
-    clouds.forEach((cl, i) => (cl.visible = i < w.clouds));
     rain.visible = w.rain;
   }
 
@@ -357,13 +341,6 @@ export function createWorld(canvas) {
       camera.position.x += (Math.random() - 0.5) * shake;
       camera.position.y += (Math.random() - 0.5) * shake;
     }
-    for (const cl of clouds) {
-      for (const axis of ['x', 'z']) {
-        if (cl.position[axis] - p.pos[axis] > 12000) cl.position[axis] -= 24000;
-        if (p.pos[axis] - cl.position[axis] > 12000) cl.position[axis] += 24000;
-      }
-      cl.position.x += weather.wind * dt;
-    }
     if (weather.rain) {
       const t = game.time;
       seeds.forEach((s, i) => {
@@ -376,7 +353,15 @@ export function createWorld(canvas) {
     }
     if (weather.turb > 0.6 && Math.random() < dt * 0.12) flash = 0.18;
     flash = Math.max(0, flash - dt);
-    scene.background.copy(skyColor).lerp(new THREE.Color(0xffffff), flash * 3);
+    // sky, sun or moon and clouds; inside a cloud everything closes in
+    const air = heavens.update(skyFor(game.round), weather, camera, p.pos, game.time, flash, dt);
+    sun.position.copy(heavens.light.dir);
+    sun.color.copy(heavens.light.color);
+    sun.intensity = 2.2 * weather.light * heavens.light.strength;
+    rain.visible = weather.rain && !air.above; // no rain on top of the clouds
+    scene.fog.color.copy(air.horizon).lerp(air.murk, air.inCloud).lerp(white3, flash * 3);
+    scene.fog.near = THREE.MathUtils.lerp(weather.fog * 0.15, 5, air.inCloud);
+    scene.fog.far = THREE.MathUtils.lerp(weather.fog + air.above * 14000, 420, air.inCloud);
     renderer.render(scene, camera);
   }
 

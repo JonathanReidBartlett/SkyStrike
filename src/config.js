@@ -32,14 +32,15 @@ export const ENEMIES = {
   boss:    { name: 'WARLORD', hp: 1100, speed: 175, turn: 0.32, gun: true, gunDamage: 1.4, missiles: 8, score: 3000, size: 2.8,  color: 0x3a1b4d, flares: 0.35 },
 };
 
+// sky is the colour at the horizon (and of the haze), zenith the colour overhead.
 export const WEATHER = {
-  clear:    { label: 'Clear skies',  sky: 0x78b4e8, fog: 26000, turb: 0,    wind: 0,  light: 1.0, rain: false, clouds: 30 },
-  breezy:   { label: 'Crosswind',    sky: 0x86b6dd, fog: 22000, turb: 0.15, wind: 9,  light: 1.0, rain: false, clouds: 60 },
-  fog:      { label: 'Haze and fog', sky: 0xb4bcc4, fog: 5500,  turb: 0.1,  wind: 4,  light: 0.8, rain: false, clouds: 60 },
-  dusk:     { label: 'Dusk',         sky: 0xd9825a, fog: 20000, turb: 0.1,  wind: 5,  light: 0.7, rain: false, clouds: 45 },
-  night:    { label: 'Night',        sky: 0x070b1a, fog: 14000, turb: 0.1,  wind: 4,  light: 0.25, rain: false, clouds: 20 },
-  rain:     { label: 'Rain',         sky: 0x66727e, fog: 8000,  turb: 0.35, wind: 10, light: 0.6, rain: true,  clouds: 90 },
-  storm:    { label: 'Thunderstorm', sky: 0x343a46, fog: 6000,  turb: 0.75, wind: 15, light: 0.45, rain: true, clouds: 120 },
+  clear:    { key: 'clear', label: 'Clear skies',  sky: 0xa3c9ee, zenith: 0x2a63b8, fog: 26000, turb: 0,    wind: 0,  light: 1.0, rain: false },
+  breezy:   { key: 'breezy', label: 'Crosswind',    sky: 0xa9c8e4, zenith: 0x376cae, fog: 22000, turb: 0.15, wind: 9,  light: 1.0, rain: false },
+  fog:      { key: 'fog', label: 'Haze and fog', sky: 0xb4bcc4, zenith: 0x8796a8, fog: 5500,  turb: 0.1,  wind: 4,  light: 0.8, rain: false },
+  dusk:     { key: 'dusk', label: 'Dusk',         sky: 0xd9825a, zenith: 0x282d62, fog: 20000, turb: 0.1,  wind: 5,  light: 0.7, rain: false },
+  night:    { key: 'night', label: 'Night',        sky: 0x0d162b, zenith: 0x02040c, fog: 14000, turb: 0.1,  wind: 4,  light: 0.25, rain: false },
+  rain:     { key: 'rain', label: 'Rain',         sky: 0x66727e, zenith: 0x4a5461, fog: 8000,  turb: 0.35, wind: 10, light: 0.6, rain: true },
+  storm:    { key: 'storm', label: 'Thunderstorm', sky: 0x3a404c, zenith: 0x1c212c, fog: 6000,  turb: 0.75, wind: 15, light: 0.45, rain: true },
 };
 
 const R = (name, brief, o) => ({ name, brief, enemies: [], fuel: 100, weather: 'clear', theme: 'valley', from: 'land', to: 'land', ...o });

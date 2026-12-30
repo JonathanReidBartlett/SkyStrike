@@ -11,6 +11,7 @@ import { getRound, WEATHER, CAMPAIGN_LENGTH, DRILLS } from './config.js';
 import { THEMES } from './terrain.js';
 import * as shop from './arsenal.js';
 import { SHORT } from './cockpit.js';
+import { skyFor } from './skies.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'skystrike-save-v1';
@@ -99,7 +100,7 @@ function brief(n) {
   // Everyone flies the daily with the same jet.
   $('arm').hidden = !!r.daily;
   const place = (k) => (k === 'carrier' ? 'carrier' : 'airfield');
-  $('binfo').textContent = `Launch: ${place(r.from)}  |  Recover: ${place(r.to)}  |  ${THEMES[r.theme].label}  |  ${WEATHER[r.weather].label}  |  Fuel ${r.fuel}%  |  Hostiles ${r.enemies.length}${r.ground ? `  |  Ground targets ${r.ground.length}` : ''}  |  Target time ${shop.parTime(r)} s`;
+  $('binfo').textContent = `Launch: ${place(r.from)}  |  Recover: ${place(r.to)}  |  ${THEMES[r.theme].label}  |  ${WEATHER[r.weather].label}  |  Sky: ${skyFor(r).label}  |  Fuel ${r.fuel}%  |  Hostiles ${r.enemies.length}${r.ground ? `  |  Ground targets ${r.ground.length}` : ''}  |  Target time ${shop.parTime(r)} s`;
   if (!r.daily) drawLoadout();
   show('briefing');
 }
