@@ -265,6 +265,13 @@ export function makeJet(color, scale = 1, livery = 'enemy') {
 
   surfaces.brake = hinged(jet, plate([[-0.55, 0.6], [0.55, 0.6], [0.45, 2.8], [-0.45, 2.8]], 0.08), trim, [-0.55, 0.74, 0.6], [0.55, 0.74, 0.6]);
 
+  // Tailhook, stowed flat under the tail until lowered
+  const hook = new THREE.Group();
+  hook.position.set(0, -0.75, 4.6);
+  mesh(hook, new THREE.CylinderGeometry(0.07, 0.07, 3.4, 8).rotateX(Math.PI / 2).translate(0, 0, 1.7), metal(0x3a4048));
+  mesh(hook, new THREE.BoxGeometry(0.22, 0.34, 0.3), metal(0xd8b23c), 0, -0.1, 3.4);
+  if (own) jet.add(hook);
+
   // External tanks, shown only when fitted
   const tanks = [[-3.5, -0.8], [3.5, -0.8], [0, -1.12]].map(([x, y]) => {
     const t = makeTank();
@@ -326,7 +333,7 @@ export function makeJet(color, scale = 1, livery = 'enemy') {
     door(side, side * 0.42, side * 0.02, -0.68, -5.8, -4.8, true); // aft nose doors stay open
   }
 
-  Object.assign(jet.userData, { surfaces, legs, tanks, pose: { pitch: 0, roll: 0, flaps: 0, brake: 0 } });
+  Object.assign(jet.userData, { surfaces, legs, tanks, hook, pose: { pitch: 0, roll: 0, flaps: 0, brake: 0 } });
   jet.scale.setScalar(scale);
   animateJet(jet, { gear: 0, throttle: 0.7 }, 1);
   return jet;
@@ -356,6 +363,9 @@ export function animateJet(jet, state, dt) {
     const open = d.userData.stays ? Math.min(1, gear / 0.15) : Math.min(1, gear / 0.15, (1 - gear) / 0.15);
     swing(d, d.userData.open * Math.max(0, open));
   }
+
+  pose.hook = (pose.hook ?? 0) + ((state.hook ? 1 : 0) - (pose.hook ?? 0)) * Math.min(1, dt * 3);
+  jet.userData.hook.rotation.x = pose.hook * 0.62;
 
   const fitted = state.tanks ?? 0;
   jet.userData.tanks.forEach((t, i) => (t.visible = fitted > (i === 2 ? 1 : 0)));

@@ -102,7 +102,8 @@ export const parTime = (round) => (round.goal ? 150 : 90 + 45 * round.enemies.le
 
 /** Coins for a won sortie, as [label, coins] lines. Replays pay half. */
 export function rewards(g, firstClear) {
-  const lines = [['Mission complete', 100 + 30 * Math.min(g.round.n, 15)]];
+  const lines = [['Mission complete', 100 + 30 * (g.round.drill ? 1 : Math.min(g.round.n, 15))]];
+  if (g.wire && !g.diverted) lines.push([`Caught the ${g.wire} wire`, [60, 100, 150, 100][g.wire - 1]]);
   if (g.kills) lines.push([`Kills (${g.kills})`, Math.round(g.score / 10)]);
   const par = parTime(g.round), t = Math.round(g.airTime);
   lines.push([`Flight time ${t} s (target ${par} s)`, Math.max(0, Math.round((par - t) * 1.5))]);

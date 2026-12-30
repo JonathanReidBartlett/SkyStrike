@@ -41,22 +41,31 @@ export const WEATHER = {
   storm:    { label: 'Thunderstorm', sky: 0x343a46, fog: 6000,  turb: 0.75, wind: 15, light: 0.45, rain: true, clouds: 120 },
 };
 
-const R = (name, brief, o) => ({ name, brief, enemies: [], fuel: 100, weather: 'clear', theme: 'valley', ...o });
+const R = (name, brief, o) => ({ name, brief, enemies: [], fuel: 100, weather: 'clear', theme: 'valley', from: 'land', to: 'land', ...o });
 const ROUNDS = [
   R('First Solo', 'Take off, climb to 800 m, stay airborne for 30 seconds, then land.', { goal: { alt: 800, time: 30 } }),
   R('Target Practice', 'One lightly armed drone. Shoot it down and bring the jet home.', { enemies: ['drone'], theme: 'desert' }),
-  R('First Contact', 'A hostile fighter with guns and one missile.', { enemies: ['fighter'], theme: 'islands' }),
+  R('First Contact', 'A hostile fighter with guns and one missile.', { enemies: ['fighter'], theme: 'islands', from: 'carrier', to: 'carrier' }),
   R('Crosswind', 'Two hostiles with missiles. Watch the warning and drop flares.', { enemies: ['fighter', 'striker'], weather: 'breezy', theme: 'arctic' }),
-  R('Into the Murk', 'Three bandits in haze. Trust the radar.', { enemies: ['fighter', 'fighter', 'striker'], weather: 'fog', fuel: 90, theme: 'autumn' }),
+  R('Into the Murk', 'Three bandits in haze. Trust the radar.', { enemies: ['fighter', 'fighter', 'striker'], weather: 'fog', fuel: 90, theme: 'fjord', from: 'carrier' }),
   R('Last Light', 'Dusk intercept against a strike flight.', { enemies: ['fighter', 'striker', 'striker'], weather: 'dusk', fuel: 80, theme: 'mesa' }),
-  R('Night Watch', 'Night fight with less fuel.', { enemies: ['fighter', 'striker', 'striker', 'drone'], weather: 'night', fuel: 75, theme: 'city' }),
-  R('Ace in the Rain', 'An ace leads this flight.', { enemies: ['striker', 'fighter', 'ace', 'fighter'], weather: 'rain', fuel: 70, theme: 'islands' }),
+  R('Night Watch', 'Night fight with less fuel.', { enemies: ['fighter', 'striker', 'striker', 'drone'], weather: 'night', fuel: 75, theme: 'ocean', from: 'carrier', to: 'carrier' }),
+  R('Ace in the Rain', 'An ace leads this flight.', { enemies: ['striker', 'fighter', 'ace', 'fighter'], weather: 'rain', fuel: 70, theme: 'islands', to: 'carrier' }),
   R('Thunderhead', 'Heavy turbulence, two aces, limited fuel.', { enemies: ['striker', 'ace', 'striker', 'ace', 'fighter'], weather: 'storm', fuel: 65, theme: 'volcanic' }),
-  R('The Warlord', 'A heavy gunship and its escorts. Finish it.', { enemies: ['ace', 'striker', 'boss', 'ace'], weather: 'storm', fuel: 75, theme: 'arctic' }),
+  R('The Warlord', 'A heavy gunship and its escorts. Finish it.', { enemies: ['ace', 'striker', 'boss', 'ace'], weather: 'storm', fuel: 75, theme: 'fjord', from: 'carrier', to: 'carrier' }),
 ];
+
+/** Practice sorties that are always open. */
+export const DRILLS = {
+  cq: R('Carrier Qualification', 'Catapult off the deck, circle round, then trap: gear and hook down, follow the meatball.',
+    { drill: true, goal: { alt: 250, time: 8 }, theme: 'ocean', from: 'carrier', to: 'carrier', label: 'Carrier quals' }),
+  nq: R('Night Traps', 'The same pattern at night with a moving deck.',
+    { drill: true, goal: { alt: 250, time: 8 }, theme: 'ocean', weather: 'night', from: 'carrier', to: 'carrier', label: 'Night traps' }),
+};
 
 // Rounds past 10 are generated: more and nastier enemies, rotating weather.
 export function getRound(n) {
+  if (DRILLS[n]) return { n, ...DRILLS[n] };
   if (n <= ROUNDS.length) return { n, ...ROUNDS[n - 1] };
   const extra = n - ROUNDS.length;
   const enemies = [];
@@ -64,6 +73,7 @@ export function getRound(n) {
   if (n % 5 === 0) enemies.push('boss');
   const weather = ['night', 'rain', 'storm', 'fog'][extra % 4];
   const theme = ['valley', 'desert', 'islands', 'arctic', 'autumn', 'city', 'volcanic', 'mesa'][extra % 8];
-  return { n, theme, name: `Endless ${extra}`, brief: 'Survive. It only gets harder.', enemies, weather, fuel: Math.max(55, 75 - extra) };
+  const sea = theme === 'islands';
+  return { n, theme, from: sea ? 'carrier' : 'land', to: sea ? 'carrier' : 'land', name: `Endless ${extra}`, brief: 'Survive. It only gets harder.', enemies, weather, fuel: Math.max(55, 75 - extra) };
 }
 export const CAMPAIGN_LENGTH = ROUNDS.length;

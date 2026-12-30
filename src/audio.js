@@ -78,6 +78,8 @@ export function createAudio() {
       if (e.type === 'boom') { burst(1.1, 160, 1); tone(70, 0.6, 'sine', 0.5, 35); }
       if (e.type === 'eject') { burst(1, 2600, 0.6); tone(200, 0.6, 'sawtooth', 0.2, 900); }
       if (e.type === 'mayday') for (const i of [0, 1, 2]) setTimeout(() => beep(700, 0.18, 0.16), i * 260);
+      if (e.type === 'catapult') { burst(2, 1400, 0.9); tone(90, 1.8, 'sawtooth', 0.12, 420); }
+      if (e.type === 'trap') { tone(130, 0.5, 'sawtooth', 0.4, 40); burst(0.7, 600, 0.7); }
       if (e.type === 'touchdown') burst(0.4, 300, 0.5);
     },
     update(g, dt) {

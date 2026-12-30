@@ -2,9 +2,9 @@ import { createWorld } from './world.js';
 import { createHud } from './hud.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
-import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares, jettisonTanks, eject, skipCam } from './game.js';
+import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares, jettisonTanks, eject, skipCam, toggleHook, deckState } from './game.js';
 import { autoland } from './autopilot.js';
-import { getRound, WEATHER, CAMPAIGN_LENGTH } from './config.js';
+import { getRound, WEATHER, CAMPAIGN_LENGTH, DRILLS } from './config.js';
 import { THEMES } from './terrain.js';
 import * as shop from './arsenal.js';
 
@@ -61,6 +61,13 @@ function menu() {
     b.onclick = () => brief(n);
     list.appendChild(b);
   }
+  const drills = $('drills');
+  drills.innerHTML = '';
+  for (const [id, r] of Object.entries(DRILLS)) {
+    const b = el('button', save.best[id] !== undefined ? 'done' : '', r.label);
+    b.onclick = () => brief(id);
+    drills.appendChild(b);
+  }
   $('invert').checked = save.invert;
   $('killcam').checked = save.killcam;
   $('coins').textContent = `${save.coins} coins`;
@@ -74,9 +81,10 @@ function brief(n) {
   audio.silence();
   hud.clear();
   const r = getRound(n);
-  $('btitle').textContent = `Round ${n}: ${r.name}`;
+  $('btitle').textContent = r.drill ? r.name : `Round ${n}: ${r.name}`;
   $('btext').textContent = r.brief;
-  $('binfo').textContent = `${THEMES[r.theme].label}  |  ${WEATHER[r.weather].label}  |  Fuel ${r.fuel}%  |  Hostiles ${r.enemies.length}  |  Target time ${shop.parTime(r)} s`;
+  const place = (k) => (k === 'carrier' ? 'carrier' : 'airfield');
+  $('binfo').textContent = `Launch: ${place(r.from)}  |  Recover: ${place(r.to)}  |  ${THEMES[r.theme].label}  |  ${WEATHER[r.weather].label}  |  Fuel ${r.fuel}%  |  Hostiles ${r.enemies.length}  |  Target time ${shop.parTime(r)} s`;
   drawLoadout();
   show('briefing');
 }
@@ -181,6 +189,7 @@ function action(a) {
   if (a === 'target') cycleTarget(game);
   if (a === 'flare') dropFlares(game);
   if (a === 'tanks') jettisonTanks(game);
+  if (a === 'hook') toggleHook(game);
   if (a === 'gear' && !game.plane.onGround) game.plane.gear = !game.plane.gear;
   if (a === 'auto' && game.phase === 'return') {
     auto = auto ? null : {};
@@ -193,10 +202,10 @@ function finish() {
   const pay = $('pay');
   pay.innerHTML = '';
   if (won) {
-    const firstClear = !save.best[game.round.n];
+    const firstClear = save.best[game.round.n] === undefined;
     const r = shop.rewards(game, firstClear);
     save.coins += r.total;
-    save.unlocked = Math.max(save.unlocked, game.round.n + 1);
+    if (!game.round.drill) save.unlocked = Math.max(save.unlocked, game.round.n + 1);
     save.best[game.round.n] = Math.max(save.best[game.round.n] || 0, game.score);
     persist();
     for (const [label, coins] of [...r.lines, ['TOTAL COINS', r.total], ['Balance', save.coins]]) {
@@ -211,7 +220,8 @@ function finish() {
   $('rtitle').textContent = won ? 'MISSION COMPLETE' : game.ejected ? 'EJECTED' : 'MISSION FAILED';
   $('rtext').textContent = won ? `Score ${game.score}  |  Kills ${game.kills}`
     : `${game.reason}. ${saved ? `You still earned ${saved} coins for your kills.` : 'No coins for a lost jet.'}`;
-  $('next').hidden = !won;
+  $('next').hidden = !won || !!game.round.drill;
+  if (won && game.diverted) $('rtext').textContent += `  |  Diverted ${game.round.to === 'carrier' ? 'ashore' : 'to the carrier'}`;
   show('result');
 }
 
@@ -243,7 +253,7 @@ function frame(now) {
     // Any deliberate stick movement hands control back.
     if (Math.abs(cmd.pitch) > 0.4 || Math.abs(cmd.roll) > 0.4) { auto = null; hud.say('MANUAL CONTROL'); }
     else {
-      cmd = { ...cmd, ...autoland(game.plane, auto) };
+      cmd = { ...cmd, ...autoland(game.plane, auto, game.round.to, deckState(game)) };
       input.setThrottle(cmd.throttle);
     }
   }
@@ -260,7 +270,8 @@ function frame(now) {
   }
   game.events.length = 0;
   // Auto-land is a training aid for the first three rounds.
-  $('autobtn').hidden = !(game.phase === 'return' && game.round.n <= 3);
+  $('autobtn').hidden = !(game.phase === 'return' && (game.round.drill || game.round.n <= 3));
+  $('hookbtn').hidden = !(game.atSea && !game.plane.onGround && (game.phase === 'return' || game.plane.hook));
   world.update(game, view, step);
   $('ejectbtn').hidden = !(game.dying || (game.plane.hp < 45 || game.plane.fuel < 8) && game.phase !== 'ejected');
   $('tankbtn').hidden = !game.plane.tanks;

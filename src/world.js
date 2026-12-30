@@ -6,6 +6,8 @@ import { forwardOf } from './flight.js';
 import { makeJet, makeTank, animateJet } from './jet.js';
 import { createFx } from './fx.js';
 import { mach } from './flight.js';
+import { makeCarrier } from './carrier.js';
+import { fromLanding, LANDING, CARRIER } from './bases.js';
 
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 const glow = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, fog: false });
@@ -131,6 +133,17 @@ export function createWorld(canvas) {
     gates.add(r);
   }
   scene.add(gates);
+  // Carrier approach: gates down the glideslope of the angled deck
+  const seaGates = new THREE.Group();
+  for (let d = 400; d <= 3600; d += 400) {
+    const r = new THREE.Mesh(ring, glow(0x46ffa0, 0.5)), at = fromLanding(LANDING.aim - d);
+    r.position.set(at.x, CARRIER.deck + 3.3 + d * LANDING.slope, at.z);
+    r.rotation.y = CARRIER.angle;
+    r.scale.setScalar(Math.min(1, 0.45 + d / 4000));
+    seaGates.add(r);
+  }
+  scene.add(seaGates);
+  let carrier = null;
 
   // Clouds: puffs that wrap around the player
   const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false });
@@ -239,10 +252,20 @@ export function createWorld(canvas) {
     player.quaternion.copy(p.quat);
     player.visible = (view !== 0 || !!game.cam || !!game.eject) && !game.jetGone && (game.phase !== 'failed' || game.ejected);
     animateJet(player, {
-      pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos, tanks: p.tanks,
+      pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos, tanks: p.tanks, hook: p.hook,
       flaps: p.gearPos > 0.5 && p.speed < 160 ? 1 : p.speed < 95 ? 0.6 : 0,
     }, dt);
-    gates.visible = game.phase === 'return' && !p.onGround;
+    const homing = game.phase === 'return' && !p.onGround;
+    gates.visible = homing && game.round.to === 'land';
+    seaGates.visible = homing && game.round.to === 'carrier';
+    if (game.atSea && !carrier) { carrier = makeCarrier(); scene.add(carrier.ship); }
+    if (carrier) {
+      carrier.ship.visible = game.atSea;
+      if (game.atSea) carrier.update(game, dt);
+    }
+    if (p.cat === 'stroke' || (p.cat && Math.random() < 0.15)) { // catapult steam
+      puffAt(tmp.copy(p.pos).add(offset.set((Math.random() - 0.5) * 3, -2.6, 4)), 0xf2f6fa, 2.5, 1.4, new THREE.Vector3(0, 3, 0), 4);
+    }
     forwardOf(p.quat, fwd);
     fx.update(game, view, dt);
     if (game.dying && Math.random() < 0.8) {
@@ -332,13 +355,16 @@ export function createWorld(canvas) {
       camera.position.copy(p.pos).add(offset.set(0, 1.5, -3).applyQuaternion(p.quat));
       camera.quaternion.copy(p.quat);
     } else {
-      if (view === 1) {
+      const onDeck = p.surface === 'carrier' && p.onGround;
+      if (onDeck) { // stand clear of the island and look over the blast deflector
+        camera.position.copy(p.pos).add(offset.set(view === 1 ? -11 : -27, view === 1 ? 11 : 6, view === 1 ? 25 : 6).applyQuaternion(p.quat));
+      } else if (view === 1) {
         // With the wheels out the camera drops level with the jet so the gear is in plain view.
         camera.position.copy(p.pos).add(offset.set(7 * p.gearPos, 6 - 5.4 * p.gearPos, 26 - 3 * p.gearPos).applyQuaternion(p.quat));
         camera.up.set(0, 1, 0).applyQuaternion(p.quat).lerp(tmp.set(0, 1, 0), 0.5).normalize();
       } else camera.position.copy(p.pos).add(offset.set(28, 5, 4).applyQuaternion(p.quat));
       camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + 2);
-      camera.lookAt(tmp.copy(p.pos).addScaledVector(fwd, view === 1 ? 40 : 2));
+      camera.lookAt(tmp.copy(p.pos).addScaledVector(fwd, view !== 1 ? 2 : p.surface === 'carrier' && p.onGround ? 14 : 40));
     }
     if (weather.turb > 0.3 && !p.onGround) {
       camera.position.x += (Math.random() - 0.5) * weather.turb * 0.25;

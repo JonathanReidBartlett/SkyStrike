@@ -13,7 +13,7 @@ const loadout = (items = {}, gun = 'vulcan') => ({ gun, items });
 /** A round-3 game already in the air with one passive target dead ahead. */
 function airborne(l, range = 800) {
   const g = createGame(3, l), p = g.plane;
-  Object.assign(p, { onGround: false, speed: 220, gear: false, gearPos: 0 });
+  Object.assign(p, { cat: null, onGround: false, speed: 220, gear: false, gearPos: 0 });
   p.pos.set(0, 1500, 0);
   g.phase = 'objective';
   g.queue = [];

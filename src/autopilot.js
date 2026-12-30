@@ -1,6 +1,7 @@
 // Flies the jet through the same inputs a player uses (auto-land and tests).
 import { attitude } from './flight.js';
-import { RUNWAY } from './config.js';
+import { RUNWAY, FLIGHT } from './config.js';
+import { LANDING, CARRIER, toLanding, fromLanding, deckY } from './bases.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -15,9 +16,33 @@ export function steer(p, heading, pitch, throttle) {
   };
 }
 
-/** Holds state across calls: {stage}. Approaches from the south, heading north. */
-export function autoland(p, state) {
-  if (p.onGround) return { pitch: 0, roll: 0, throttle: 0, brake: true };
+/** Flies the angled deck: a long straight final, on the glideslope, into the wires. */
+function carrierLand(p, state, deck) {
+  const axis = -CARRIER.angle;
+  const fix = fromLanding(-3800);
+  const { s, off } = toLanding(p.pos);
+  const d = LANDING.aim - s; // metres still to run
+  const deckNow = deckY(CARRIER.z, deck?.t ?? 0, deck?.sea ?? 0) + FLIGHT.gearHeight;
+  state.stage ??= 'fix';
+  if (state.stage === 'fix') {
+    const dx = fix.x - p.pos.x, dz = fix.z - p.pos.z;
+    if (Math.hypot(dx, dz) < 700) state.stage = 'final';
+    return steer(p, Math.atan2(dx, -dz), clamp((deckNow + 260 - p.pos.y) / 900, -0.25, 0.22), p.speed > 170 ? 0.25 : 0.75);
+  }
+  p.gear = true;
+  p.hook = true;
+  if (d < -150 || (d < 1200 && Math.abs(off) > 90)) state.stage = 'fix'; // wave off
+  const want = deckNow + Math.max(0, d) * LANDING.slope;
+  const pitch = clamp((want - p.pos.y) / 160 - LANDING.slope, -0.13, 0.12);
+  const cmd = steer(p, axis - clamp(off / 260, -0.6, 0.6), pitch, clamp(0.3 + (106 - p.speed) * 0.03, 0, 0.9));
+  cmd.brake = p.speed > 135;
+  return cmd;
+}
+
+/** Holds state across calls: {stage}. Ashore it approaches from the south, heading north. */
+export function autoland(p, state, base = 'land', deck = null) {
+  if (p.onGround) return { pitch: 0, roll: 0, throttle: p.surface === 'carrier' && !p.trap ? 1 : 0, brake: true };
+  if (base === 'carrier') return carrierLand(p, state, deck);
   const fixZ = RUNWAY.halfLen + 4000;
   state.stage ??= 'fix';
   if (state.stage === 'fix') {

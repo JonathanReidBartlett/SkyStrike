@@ -1,5 +1,5 @@
 // Balance probe: a simple bot plays every round. Run with: npm run balance
-import { createGame, stepGame, dropFlares, currentWeapon } from '../src/game.js';
+import { createGame, stepGame, dropFlares, currentWeapon, deckState, jettisonTanks } from '../src/game.js';
 import { autoland, steer } from '../src/autopilot.js';
 import { forwardOf } from '../src/flight.js';
 import { defaultLoadout } from '../src/arsenal.js';
@@ -19,8 +19,9 @@ for (let n = 1; n <= CAMPAIGN_LENGTH; n++) {
     for (; t < 600 && g.phase !== 'won' && g.phase !== 'failed'; t += DT) {
       const p = g.plane, e = g.target;
       let cmd;
-      if (p.onGround && g.phase !== 'return') cmd = { pitch: p.speed > 95 ? 0.6 : 0, roll: 0, throttle: 1 };
-      else if (g.phase === 'return') { reached = true; cmd = autoland(p, land); }
+      if (p.cat) cmd = { pitch: 0, roll: 0, throttle: 1 };
+      else if (p.onGround && g.phase !== 'return') cmd = { pitch: p.speed > 95 ? 0.6 : 0, roll: 0, throttle: 1 };
+      else if (g.phase === 'return') { reached = true; cmd = autoland(p, land, g.round.to, deckState(g)); }
       else if (!e || p.pos.y < 450) cmd = steer(p, 0, 0.22, 0.9);
       else {
         const to = e.pos.clone().sub(p.pos), d = to.length();
@@ -35,6 +36,7 @@ for (let n = 1; n <= CAMPAIGN_LENGTH; n++) {
       }
       if (!p.onGround && g.phase !== 'return' && p.pos.y < heightAt(p.pos.x, p.pos.z) + 500 && cmd.pitch < 0.2) cmd = { ...cmd, ...steer(p, Math.atan2(forwardOf(p.quat).x, -forwardOf(p.quat).z), 0.35, 1) };
       if (g.missiles.some((m) => m.hostile && !m.decoy && m.pos.distanceTo(p.pos) < 900)) dropFlares(g);
+      if (g.enemies.length) jettisonTanks(g); // players drop tanks when the fight starts
       stepGame(g, cmd, DT); g.events.length = 0;
     }
     if (g.phase === 'won') { won++; time += t; } else why[g.reason || 'timeout'] = (why[g.reason || 'timeout'] || 0) + 1;

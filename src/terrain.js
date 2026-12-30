@@ -20,6 +20,10 @@ const base = (x, z, s) => noise(x / s, z / s) * 0.7 + noise(x / (s / 3), z / (s 
  * props: what gets scattered over the landscape. water: flat land away from base is sea.
  */
 export const THEMES = {
+  ocean: { label: 'Open ocean', seed: 251, scale: 2600, amp: 520, pow: 1, cut: 0.68, water: true,
+    ground: [0x17527c, 0x164d75, 0x1a5884], bands: [[140, 0x55684a], [20, 0x4a7040], [1, 0xc9bb90]], props: 'palms' },
+  fjord: { label: 'Northern fjords', seed: 277, scale: 2400, amp: 1100, pow: 1, cut: 0.47, water: true,
+    ground: [0x22516b, 0x1f4a63, 0x255873], bands: [[380, 0xf4f7fa], [120, 0x6f7d86], [1, 0x4d5f55]], props: 'snowpines' },
   valley: { label: 'Green valley', seed: 0, scale: 2600, amp: 950, pow: 2.2,
     ground: [0x5d8143, 0x6f8f47, 0x8a8a4c], bands: [[520, 0xdfe6ea], [300, 0x7d705d], [60, 0x4f6b3a]], props: 'pines' },
   desert: { label: 'Desert', seed: 31, scale: 3400, amp: 620, pow: 2.6,
@@ -44,7 +48,8 @@ export const getTheme = () => theme;
 
 export function heightAt(x, z) {
   // The corridor around the runway and its approaches stays perfectly flat.
-  const dx = Math.max(0, Math.abs(x) - 900), dz = Math.max(0, Math.abs(z) - 6500);
+  // At sea that corridor stretches east far enough to hold the carrier.
+  const dx = Math.max(0, x - (theme.water ? 4200 : 900), -900 - x), dz = Math.max(0, Math.abs(z) - 6500);
   const k = smooth(0, 2500, Math.hypot(dx, dz));
   if (k === 0) return 0;
   const n = base(x + theme.seed * 1000, z - theme.seed * 700, theme.scale);

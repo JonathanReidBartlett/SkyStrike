@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { WEAPONS, FLIGHT } from './config.js';
 import { attitude, forwardOf, mach } from './flight.js';
-import { objectiveText, currentWeapon, threats } from './game.js';
+import { objectiveText, currentWeapon, threats, deckState } from './game.js';
+import { LANDING, CARRIER, toLanding, deckY } from './bases.js';
 
 const GREEN = '#53ff9a', AMBER = '#ffc247', RED = '#ff5148';
 const v = new THREE.Vector3();
@@ -97,6 +98,7 @@ export function createHud(canvas) {
       return [x + rx, y + ry];
     };
     line([map({ x: 0, z: 1500 }), map({ x: 0, z: -1500 })], '#ffffff', 3);
+    if (g.atSea) line([map({ x: CARRIER.x, z: CARRIER.z + 170 }), map({ x: CARRIER.x, z: CARRIER.z - 170 })], '#6fc3ff', 6);
     for (const e of g.enemies) {
       const [ex, ey] = map(e.pos), big = e.type === 'boss' ? 6 : 3.5;
       ctx.fillStyle = RED; ctx.fillRect(ex - big, ey - big, big * 2, big * 2);
@@ -105,6 +107,31 @@ export function createHud(canvas) {
     }
     for (const m of g.missiles) if (m.hostile) { const [mx, my] = map(m.pos); circle(mx, my, 3, AMBER); }
     line([[x, y - 7], [x + 5, y + 5], [x - 5, y + 5], [x, y - 7]]);
+  }
+
+  /** Glideslope ball and line-up, plus the landing signal officer's calls. */
+  function meatball(g) {
+    const p = g.plane;
+    if (g.round.to !== 'carrier' || g.phase !== 'return' || p.onGround) return;
+    const { s, off } = toLanding(p.pos), d = LANDING.aim - s, deck = deckState(g);
+    if (d < 0 || d > 4000 || Math.abs(off) > 700) return;
+    const tol = Math.max(6, d * 0.02);
+    const err = (p.pos.y - (deckY(CARRIER.z, deck.t, deck.sea) + FLIGHT.gearHeight + d * LANDING.slope)) / tol;
+    const x = W < 620 ? 34 : W * 0.29, y = H * 0.45, clamp = (v) => Math.max(-1, Math.min(1, v));
+    ctx.fillStyle = 'rgba(0,0,0,.55)';
+    ctx.fillRect(x - 24, y - 52, 48, 104);
+    line([[x - 22, y], [x - 9, y]], GREEN, 5);
+    line([[x + 9, y], [x + 22, y]], GREEN, 5);
+    ctx.fillStyle = err < -1 ? RED : AMBER;
+    ctx.beginPath(); ctx.arc(x, y - clamp(err / 2) * 44, 8, 0, 7); ctx.fill();
+    // line-up needle: fly toward it
+    const lx = x - clamp(off / Math.max(30, d * 0.12)) * 22;
+    line([[lx, y + 56], [lx, y + 70]], '#fff', 3);
+    line([[x, y + 54], [x, y + 72]], 'rgba(255,255,255,.4)', 1);
+    const call = err < -1.2 ? 'POWER - YOU ARE LOW' : err > 1.4 ? 'YOU ARE HIGH'
+      : Math.abs(off) > Math.max(16, d * 0.05) ? (off > 0 ? 'COME LEFT' : 'COME RIGHT')
+      : p.speed > 130 ? 'FAST - EASE OFF' : p.speed < 92 ? 'SLOW - POWER' : 'ON GLIDESLOPE';
+    text(call, W / 2, H * 0.74, 14, call === 'ON GLIDESLOPE' ? GREEN : AMBER);
   }
 
   function targeting(g, camera) {
@@ -129,9 +156,10 @@ export function createHud(canvas) {
       }
     }
     if (g.phase === 'return') {
-      const s = project(v.set(0, 20, 0).clone(), camera);
-      const km = (Math.hypot(p.pos.x, p.pos.z) / 1000).toFixed(1);
-      if (!s.behind) { circle(s.x, s.y, 9, '#fff'); text(`BASE ${km}`, s.x, s.y - 18, 12, '#fff'); }
+      const sea = g.round.to === 'carrier', bx = sea ? CARRIER.x : 0;
+      const s = project(v.set(bx, sea ? 30 : 20, 0).clone(), camera);
+      const km = (Math.hypot(p.pos.x - bx, p.pos.z) / 1000).toFixed(1);
+      if (!s.behind) { circle(s.x, s.y, 9, '#fff'); text(`${sea ? 'CARRIER' : 'BASE'} ${km}`, s.x, s.y - 18, 12, '#fff'); }
     }
     // gun sight / flight path reference
     const nose = project(p.pos.clone().addScaledVector(forwardOf(p.quat), 1200), camera);
@@ -153,6 +181,9 @@ export function createHud(canvas) {
     if (!p.onGround && p.stalled) list.push(['STALL - ADD POWER', RED, true]);
     if (pullUp) list.push(['PULL UP', RED, true]);
     if (g.phase === 'return' && !p.onGround && !p.gear && p.pos.y < 220) list.push(['GEAR DOWN', AMBER, true]);
+    if (g.phase === 'return' && g.round.to === 'carrier' && !p.onGround && !p.hook && Math.hypot(p.pos.x - CARRIER.x, p.pos.z) < 3000) {
+      list.push([keys ? 'HOOK DOWN - PRESS H' : 'HOOK DOWN', AMBER, true]);
+    }
     if (p.fuel <= 0) list.push(['FLAMEOUT - GLIDE', RED]);
     else if (p.fuel < 25) list.push(['BINGO FUEL', AMBER]);
     if (p.hp < 35) list.push(['DAMAGE CRITICAL', RED]);
@@ -206,14 +237,16 @@ export function createHud(canvas) {
     }
     const moving = p.gearPos > 0 && p.gearPos < 1;
     text(`FLARES ${g.flares}${extra.keys ? ' [X]' : ''}   GEAR ${moving ? 'MOVING' : p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
-    text(`R${g.round.n}  SCORE ${g.score}  TIME ${Math.floor(g.airTime)}s`, 12, 84, 11, '#fff', 'left');
+    text(`${g.round.drill ? 'DRILL' : `R${g.round.n}`}  SCORE ${g.score}  TIME ${Math.floor(g.airTime)}s`, 12, 84, 11, '#fff', 'left');
     if (p.tanks && !p.onGround && p.ext <= 0) text(keys ? 'PRESS R TO DROP TANKS' : 'TAP TANKS TO DROP', W / 2, H * 0.74, 13, AMBER);
     if (g.kit.towed) text(`TOWED DECOY ${g.towed}`, 12, 100, 11, '#fff', 'left');
-    if (p.onGround && g.phase === 'takeoff') {
+    if (p.cat === 'ready') text('FULL THROTTLE TO LAUNCH', W / 2, H * 0.3, 15, p.catT > 0 ? AMBER : '#fff');
+    else if (p.onGround && g.phase === 'takeoff' && p.surface === 'land') {
       const rotate = p.speed >= FLIGHT.rotateSpeed;
       text(rotate ? 'ROTATE - PULL UP' : `ROTATE AT ${Math.round(FLIGHT.rotateSpeed * 1.94)} kt`, W / 2, H * 0.3, 15, rotate ? AMBER : '#fff');
     }
 
+    meatball(g);
     radar(g, att);
 
     warnings(g).forEach(([msg, color, blink], i) => {

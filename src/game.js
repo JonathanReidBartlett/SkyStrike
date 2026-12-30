@@ -15,7 +15,7 @@ export function createGame(n, loadout = defaultLoadout()) {
   const round = getRound(n);
   setTheme(round.theme);
   const kit = arm(loadout);
-  const plane = createPlane(round.fuel + kit.extraFuel);
+  const plane = createPlane(round.fuel + kit.extraFuel, round.from);
   plane.tanks = kit.tanks;
   plane.ext = kit.extraFuel;
   plane.perf = 1 - 0.12 * Math.min(1, kit.load / (CAPACITY + 3)); // heavier jets are slower
@@ -26,6 +26,7 @@ export function createGame(n, loadout = defaultLoadout()) {
     phase: 'takeoff', reason: '', time: 0, airTime: 0, maxAlt: 0, score: 0, kills: 0,
     target: null, lockTime: 0, locked: false, laserHeat: 0, overheated: false, laserOn: false,
     gunCooldown: 0, flareCooldown: 0, spawnTimer: 2, nextId: 1,
+    atSea: round.from === 'carrier' || round.to === 'carrier', wire: 0, diverted: false, resetT: 0,
     cam: null, lastCam: -99, killcam: true, dying: null, eject: null, ejected: false, mach: 0,
   };
 }
@@ -413,9 +414,20 @@ function updateProjectiles(g, dt) {
   g.enemies = g.enemies.filter((e) => !e.dead);
 }
 
+/** Where the deck is for the flight model, when this mission has a carrier. */
+export const deckState = (g) => (g.atSea ? { t: g.time, sea: g.weather.turb + 0.15 } : null);
+
+export function toggleHook(g) {
+  const p = g.plane;
+  if (!g.atSea || p.onGround || finished(g)) return false;
+  p.hook = !p.hook;
+  emit(g, 'message', { text: p.hook ? 'HOOK DOWN' : 'HOOK UP' });
+  return true;
+}
+
 export function objectiveText(g) {
-  if (g.phase === 'takeoff') return 'TAKE OFF: full throttle, then pull up';
-  if (g.phase === 'return') return 'RETURN TO BASE AND LAND';
+  if (g.phase === 'takeoff') return g.plane.cat ? 'CATAPULT: full throttle to launch' : 'TAKE OFF: full throttle, then pull up';
+  if (g.phase === 'return') return g.round.to === 'carrier' ? 'RETURN TO THE CARRIER: gear and hook down' : 'RETURN TO BASE AND LAND';
   if (g.round.goal) {
     return g.maxAlt < g.round.goal.alt ? `CLIMB TO ${g.round.goal.alt} m` : `STAY AIRBORNE ${Math.max(0, Math.ceil(g.round.goal.time - g.airTime))} s`;
   }
@@ -433,13 +445,21 @@ export function stepGame(g, input, dt) {
     if (g.dying.t <= 0) return fail(g, g.dying.reason);
     input = { pitch: -0.2, roll: 0.9, throttle: 0, brake: false };
   }
-  const res = stepPlane(p, input, dt, { turb: wx.turb, wind: wx.wind });
+  const res = stepPlane(p, input, dt, { turb: wx.turb, wind: wx.wind, deck: deckState(g) });
   if (res?.crash) return fail(g, g.dying ? g.dying.reason : p.fuel <= 0 ? `Out of fuel. ${res.crash}` : res.crash);
   const m = mach(p);
   if (m >= 1 && g.mach < 1) { emit(g, 'boom'); emit(g, 'message', { text: 'SUPERSONIC' }); }
   g.mach = m;
-  if (res === 'takeoff' && g.phase === 'takeoff') g.phase = 'objective';
-  if (res === 'touchdown') emit(g, 'touchdown');
+  if (res === 'takeoff') { p.hook = false; if (g.phase === 'takeoff') g.phase = 'objective'; }
+  if (res === 'catapult') emit(g, 'catapult');
+  if (res === 'touchdown' || res === 'trap' || res === 'bolter') emit(g, 'touchdown');
+  if (res === 'trap') {
+    emit(g, 'trap');
+    emit(g, 'message', { text: `TRAPPED: ${p.trap.wire} WIRE` });
+    if (g.phase === 'return' && g.round.to === 'carrier') g.wire = p.trap.wire;
+  }
+  if (res === 'bolter') emit(g, 'message', { text: p.hook ? 'BOLTER! BOLTER! FULL POWER' : 'HOOK UP! BOLTER - FULL POWER' });
+  if (g.phase === 'return' && (res === 'trap' || res === 'touchdown')) g.diverted = (res === 'trap' ? 'carrier' : 'land') !== g.round.to;
 
   // Soft edge of the combat area: turn the jet back toward base.
   if (!p.onGround && Math.hypot(p.pos.x, p.pos.z) > 14000) {
@@ -482,10 +502,19 @@ export function stepGame(g, input, dt) {
   updateProjectiles(g, dt);
   updateCam(g, dt);
 
-  if (p.onGround && p.speed < 3 && !g.dying) {
+  if (p.onGround && p.speed < 3 && !p.cat && !g.dying) {
     if (g.phase === 'return') {
       g.phase = 'won';
       g.score += 500 + Math.round(p.hp * 5 + p.fuel * 3);
     } else if (p.fuel <= 0) fail(g, 'Out of fuel');
+    else if (p.trap) { // landed early: tow back to the catapult and go again
+      g.resetT += dt;
+      if (g.resetT > 3) {
+        g.resetT = 0;
+        const fresh = createPlane(p.fuel, 'carrier');
+        Object.assign(p, { pos: fresh.pos, quat: fresh.quat, cat: 'ready', catT: 0, trap: null, speed: 0, gear: true, gearPos: 1, onGround: true, surface: 'carrier' });
+        emit(g, 'message', { text: 'BACK ON THE CATAPULT' });
+      }
+    }
   }
 }

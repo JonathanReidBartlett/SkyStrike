@@ -18,6 +18,8 @@ To play from a phone link, turn on GitHub Pages: Settings → Pages → Deploy f
 | Weapon / target | WPN / TGT | Q / T |
 | Flares | FLARE | X |
 | Jettison drop tanks | TANKS | R |
+| Tailhook (carrier) | HOOK | H |
+| Eject (press twice) | EJECT (shows when hurt) | E |
 | View (cockpit, chase, side) | VIEW | C |
 | Gear / brake | GEAR / BRAKE | G / B |
 | Auto-land (rounds 1–3) | AUTO LAND | L |

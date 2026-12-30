@@ -39,7 +39,7 @@
   button:disabled { opacity: .3; cursor: default; }
   #rounds { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 480px; }
   #rounds button { width: 52px; height: 46px; padding: 0; }
-  #rounds button.done { border-color: #53ff9a; }
+  #rounds button.done, #drills button.done { border-color: #53ff9a; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
   #controls button { position: fixed; touch-action: none; border-radius: 50%; width: 58px; height: 58px; padding: 0; font-size: 11px; background: rgba(27,43,77,.65); }
   #stick { position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: 14px; width: 136px; height: 136px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(0,0,0,.25); touch-action: none; }
@@ -85,6 +85,7 @@
   <button class="top" data-action="gear">GEAR</button>
   <button id="autobtn" data-action="auto" hidden>AUTO LAND</button>
   <div id="context">
+    <button id="hookbtn" data-action="hook" hidden>HOOK</button>
     <button id="ejectbtn" data-action="eject" hidden>EJECT</button>
   </div>
 </div>
@@ -94,13 +95,15 @@
   <p>Take off. Fight. Bring it home.</p>
   <div class="row"><span id="coins" class="coins"></span><button id="openstore" class="primary">Store</button></div>
   <div id="rounds"></div>
+  <small>Practice (always open)</small>
+  <div id="drills" class="row"></div>
   <div class="row">
     <button id="sound">Sound: on</button>
     <label><input type="checkbox" id="invert"> Invert pitch (push up to climb)</label>
     <label><input type="checkbox" id="killcam"> Kill cam</label>
   </div>
   <small><b>Touch:</b> left stick flies (pull down to climb), right slider is throttle, top of the slider is afterburner. Turn your phone sideways.<br>
-  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, R drop tanks, C view, G gear, B brake, L auto-land, E (twice) eject, P pause.</small>
+  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, R drop tanks, C view, G gear, B brake, L auto-land, H tailhook, E (twice) eject, P pause.<br><b>Carrier:</b> full throttle to launch. To land: gear and hook down, keep the orange ball level with the green bar, and stay on power until you stop.</small>
 </section>
 <section id="briefing" class="screen" hidden>
   <h2 id="btitle"></h2>
