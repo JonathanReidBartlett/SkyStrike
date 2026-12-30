@@ -4,6 +4,8 @@ import { RUNWAY } from './config.js';
 import { heightAt, getTheme } from './terrain.js';
 import { forwardOf } from './flight.js';
 import { makeJet, makeTank, animateJet } from './jet.js';
+import { createFx } from './fx.js';
+import { mach } from './flight.js';
 
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 const glow = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, fog: false });
@@ -162,7 +164,22 @@ export function createWorld(canvas) {
   const tankMeshes = new Map(), wreckMeshes = new Map(), enemyMeshes = new Map(), missileMeshes = new Map(), decoyMeshes = new Map();
   const tracerGeo = new THREE.BoxGeometry(0.5, 0.5, 16);
   const tracers = Array.from({ length: 160 }, () => { const m = new THREE.Mesh(tracerGeo, glow(0xffe066)); m.visible = false; scene.add(m); return m; });
-  const missileGeo = new THREE.CylinderGeometry(0.45, 0.45, 5, 6).rotateX(Math.PI / 2);
+  const missileGeo = new THREE.CylinderGeometry(0.28, 0.28, 4.6, 8).rotateX(Math.PI / 2);
+  const noseGeo = new THREE.ConeGeometry(0.28, 0.9, 8).rotateX(Math.PI / 2).translate(0, 0, 2.75);
+  const finGeo = new THREE.BoxGeometry(1.5, 0.06, 0.6);
+  const flameGeo = new THREE.ConeGeometry(0.24, 2.2, 8).rotateX(-Math.PI / 2).translate(0, 0, -3.4);
+  // +Z points along the direction of flight, which is what lookAt() aims.
+  const makeMissile = (hostile) => {
+    const g = new THREE.Group(), skin = glow(hostile ? 0xff5533 : 0xd9dee6), dark = glow(0x39414d);
+    g.add(new THREE.Mesh(missileGeo, skin), new THREE.Mesh(noseGeo, dark), new THREE.Mesh(flameGeo, glow(0xffb040)));
+    for (const z of [-1.9, 0.9]) for (const r of [Math.PI / 4, -Math.PI / 4]) {
+      const f = new THREE.Mesh(finGeo, dark);
+      f.position.z = z;
+      f.rotation.z = r;
+      g.add(f);
+    }
+    return g;
+  };
   const flareGeo = new THREE.SphereGeometry(2, 6, 4);
   // Soft round sprite for smoke, fire and sparks
   const blob = document.createElement('canvas');
@@ -196,7 +213,8 @@ export function createWorld(canvas) {
     }
   }
 
-  let weather = null, flash = 0;
+  const fx = createFx(scene);
+  let weather = null, flash = 0, game0 = null;
   const skyColor = new THREE.Color();
   function setWeather(w) {
     weather = w;
@@ -215,16 +233,22 @@ export function createWorld(canvas) {
   function update(game, view, dt) {
     if (game.weather !== weather) setWeather(game.weather);
     buildLandscape(getTheme());
+    if (game !== game0) { game0 = game; fx.reset(); }
     const p = game.plane;
     player.position.copy(p.pos);
     player.quaternion.copy(p.quat);
-    player.visible = view !== 0 && game.phase !== 'failed';
+    player.visible = (view !== 0 || !!game.cam || !!game.eject) && !game.jetGone && (game.phase !== 'failed' || game.ejected);
     animateJet(player, {
       pitch: p.stick.pitch, roll: p.stick.roll, brake: p.stick.brake, throttle: p.throttle, gear: p.gearPos, tanks: p.tanks,
       flaps: p.gearPos > 0.5 && p.speed < 160 ? 1 : p.speed < 95 ? 0.6 : 0,
     }, dt);
     gates.visible = game.phase === 'return' && !p.onGround;
     forwardOf(p.quat, fwd);
+    fx.update(game, view, dt);
+    if (game.dying && Math.random() < 0.8) {
+      puffAt(p.pos, 0x222222, 3, 1.6, new THREE.Vector3(), 6);
+      puffAt(p.pos, 0xff7a18, 2.5, 0.3, new THREE.Vector3(), 4);
+    }
 
     sync(enemyMeshes, game.enemies, (e) => makeJet(e.def.color, e.def.size * 1.4), (e, m) => {
       m.position.copy(e.pos);
@@ -248,7 +272,7 @@ export function createWorld(canvas) {
       m.quaternion.copy(t.quat);
       m.rotateX(-t.age * 2.5); // tumble away
     });
-    sync(missileMeshes, game.missiles, (mi) => new THREE.Mesh(missileGeo, glow(mi.hostile ? 0xff5533 : 0xf4f4f4)), (mi, m) => {
+    sync(missileMeshes, game.missiles, (mi) => makeMissile(mi.hostile), (mi, m) => {
       m.position.copy(mi.pos);
       m.lookAt(tmp.copy(mi.pos).add(mi.dir));
       puffAt(mi.pos, mi.hostile ? 0xffb38a : 0xdddddd, 1.8, 0.8, new THREE.Vector3(), 4);
@@ -288,7 +312,23 @@ export function createWorld(canvas) {
 
     // Camera: 0 cockpit, 1 chase, 2 side
     camera.up.set(0, 1, 0);
-    if (view === 0) {
+    // Speed widens the view a little.
+    const fov = 72 + THREE.MathUtils.clamp((p.speed - 210) / 120, 0, 1) * 10;
+    if (Math.abs(camera.fov - fov) > 0.1) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    if (game.eject) {
+      camera.position.copy(game.eject.pos).add(offset.set(16, 5, 20));
+      camera.lookAt(tmp.copy(game.eject.pos).add(offset.set(0, game.eject.t > 1 ? 3 : 0, 0)));
+    } else if (game.cam) {
+      const c = game.cam;
+      if (c.hit === null) {
+        camera.position.copy(c.m.pos).addScaledVector(c.m.dir, -17).add(offset.set(c.m.dir.z * 5, 3, -c.m.dir.x * 5));
+        camera.lookAt(tmp.copy(c.m.pos).lerp(c.at, 0.65));
+      } else {
+        const a = 0.8 + c.hit * 0.7;
+        camera.position.copy(c.at).add(offset.set(Math.sin(a) * 75, 22, Math.cos(a) * 75));
+        camera.lookAt(c.at);
+      }
+    } else if (view === 0) {
       camera.position.copy(p.pos).add(offset.set(0, 1.5, -3).applyQuaternion(p.quat));
       camera.quaternion.copy(p.quat);
     } else {
@@ -305,6 +345,12 @@ export function createWorld(canvas) {
       camera.position.y += (Math.random() - 0.5) * weather.turb * 0.25;
     }
 
+    const m = mach(p);
+    const shake = p.onGround ? 0 : m > 0.92 && m < 1.08 ? 0.22 : p.throttle > 0.92 ? 0.05 : 0;
+    if (shake && !game.cam && !game.eject) {
+      camera.position.x += (Math.random() - 0.5) * shake;
+      camera.position.y += (Math.random() - 0.5) * shake;
+    }
     for (const cl of clouds) {
       for (const axis of ['x', 'z']) {
         if (cl.position[axis] - p.pos[axis] > 12000) cl.position[axis] -= 24000;

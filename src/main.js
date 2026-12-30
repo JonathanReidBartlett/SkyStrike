@@ -2,7 +2,7 @@ import { createWorld } from './world.js';
 import { createHud } from './hud.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
-import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares, jettisonTanks } from './game.js';
+import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares, jettisonTanks, eject, skipCam } from './game.js';
 import { autoland } from './autopilot.js';
 import { getRound, WEATHER, CAMPAIGN_LENGTH } from './config.js';
 import { THEMES } from './terrain.js';
@@ -10,7 +10,7 @@ import * as shop from './arsenal.js';
 
 const $ = (id) => document.getElementById(id);
 const SAVE = 'skystrike-save-v1';
-let save = { unlocked: 1, best: {}, invert: false, coins: shop.START_COINS, owned: shop.starterItems(), loadout: shop.defaultLoadout() };
+let save = { unlocked: 1, best: {}, invert: false, killcam: true, coins: shop.START_COINS, owned: shop.starterItems(), loadout: shop.defaultLoadout() };
 try { save = { ...save, ...JSON.parse(localStorage.getItem(SAVE)) }; } catch {}
 // Drop tanks became standard issue: give them to saves made before that.
 if (!save.tanksIssued) {
@@ -31,7 +31,7 @@ const hud = createHud($('hud'));
 const audio = createAudio();
 const input = createInput(action, save);
 
-let game = null, view = 0, paused = false, auto = null, selected = save.unlocked, endTimer = 0;
+let game = null, view = 0, paused = false, auto = null, selected = save.unlocked, endTimer = 0, ejectArmed = 0;
 
 function resize() {
   world.resize(innerWidth, innerHeight);
@@ -62,6 +62,7 @@ function menu() {
     list.appendChild(b);
   }
   $('invert').checked = save.invert;
+  $('killcam').checked = save.killcam;
   $('coins').textContent = `${save.coins} coins`;
   show('menu');
 }
@@ -150,6 +151,8 @@ function closeStore() {
 function start() {
   audio.start();
   game = createGame(selected, save.loadout);
+  game.killcam = save.killcam;
+  ejectArmed = 0;
   paused = false; auto = null; endTimer = 0;
   input.reset();
   hud.reset();
@@ -166,6 +169,13 @@ function action(a) {
   if (!game || game.phase === 'won' || game.phase === 'failed') return;
   if (a === 'pause') { paused = !paused; show(paused ? 'pausemenu' : null); if (paused) audio.silence(); return; }
   if (paused) return;
+  if (a === 'eject') {
+    // Two presses, so a stray key can't throw the jet away. One is enough when it's going down.
+    if (game.dying || performance.now() - ejectArmed < 1800) eject(game);
+    else { ejectArmed = performance.now(); hud.say(hasKeyboard ? 'PRESS E AGAIN TO EJECT' : 'TAP AGAIN TO EJECT'); }
+    return;
+  }
+  if (game.phase === 'ejected') return;
   if (a === 'view') view = (view + 1) % 3;
   if (a === 'weapon') cycleWeapon(game);
   if (a === 'target') cycleTarget(game);
@@ -196,8 +206,11 @@ function finish() {
     }
   }
   audio.silence();
-  $('rtitle').textContent = won ? 'MISSION COMPLETE' : 'MISSION FAILED';
-  $('rtext').textContent = won ? `Score ${game.score}  |  Kills ${game.kills}` : `${game.reason}. No coins for a lost jet.`;
+  const saved = game.ejected ? shop.salvage(game) : 0;
+  if (saved) { save.coins += saved; persist(); }
+  $('rtitle').textContent = won ? 'MISSION COMPLETE' : game.ejected ? 'EJECTED' : 'MISSION FAILED';
+  $('rtext').textContent = won ? `Score ${game.score}  |  Kills ${game.kills}`
+    : `${game.reason}. ${saved ? `You still earned ${saved} coins for your kills.` : 'No coins for a lost jet.'}`;
   $('next').hidden = !won;
   show('result');
 }
@@ -216,6 +229,7 @@ $('closestore').onclick = closeStore;
 $('next').onclick = () => brief(selected + 1);
 $('sound').onclick = () => { audio.start(); $('sound').textContent = audio.toggle() ? 'Sound: off' : 'Sound: on'; };
 $('invert').onchange = (e) => { save.invert = e.target.checked; persist(); };
+$('killcam').onchange = (e) => { save.killcam = e.target.checked; persist(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && !paused) action('pause'); });
 
 let last = performance.now();
@@ -234,7 +248,9 @@ function frame(now) {
     }
   }
   const wasEnded = game.phase === 'won' || game.phase === 'failed';
-  stepGame(game, cmd, dt);
+  if (game.cam && cmd.firePressed && game.cam.t > 0.2) skipCam(game);
+  const step = game.cam ? dt * 0.35 : dt; // the kill cam runs in slow motion
+  stepGame(game, cmd, step);
   for (const e of game.events) {
     audio.event(e);
     if (e.type === 'message') hud.say(e.text);
@@ -245,7 +261,8 @@ function frame(now) {
   game.events.length = 0;
   // Auto-land is a training aid for the first three rounds.
   $('autobtn').hidden = !(game.phase === 'return' && game.round.n <= 3);
-  world.update(game, view, dt);
+  world.update(game, view, step);
+  $('ejectbtn').hidden = !(game.dying || (game.plane.hp < 45 || game.plane.fuel < 8) && game.phase !== 'ejected');
   $('tankbtn').hidden = !game.plane.tanks;
   hud.draw(game, world.camera, view, dt, { auto, keys: hasKeyboard });
   audio.update(game, dt);

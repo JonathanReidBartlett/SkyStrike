@@ -58,6 +58,9 @@
   #controls button[data-action=view] { right: 64px; }
   #controls button[data-action=gear] { right: 120px; }
   #controls button#autobtn { right: 176px; top: 8px; width: 62px; height: 48px; border-radius: 12px; border-color: #6fc3ff; }
+  #context { position: fixed; left: max(10px, env(safe-area-inset-left)); top: 126px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 45vw; }
+  #controls #context button { position: static; width: auto; min-width: 56px; height: 34px; border-radius: 9px; padding: 0 10px; }
+  #controls #context button#ejectbtn { background: rgba(190,30,20,.85); border-color: #ffb4a8; }
   @media (max-width: 620px) {
     #stick, #throttle { bottom: 130px; }
     #controls button[data-action=brake] { left: 14px; bottom: 70px; }
@@ -81,6 +84,9 @@
   <button class="top" data-action="view">VIEW</button>
   <button class="top" data-action="gear">GEAR</button>
   <button id="autobtn" data-action="auto" hidden>AUTO LAND</button>
+  <div id="context">
+    <button id="ejectbtn" data-action="eject" hidden>EJECT</button>
+  </div>
 </div>
 
 <section id="menu" class="screen">
@@ -91,9 +97,10 @@
   <div class="row">
     <button id="sound">Sound: on</button>
     <label><input type="checkbox" id="invert"> Invert pitch (push up to climb)</label>
+    <label><input type="checkbox" id="killcam"> Kill cam</label>
   </div>
   <small><b>Touch:</b> left stick flies (pull down to climb), right slider is throttle, top of the slider is afterburner. Turn your phone sideways.<br>
-  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, R drop tanks, C view, G gear, B brake, L auto-land, P pause.</small>
+  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, R drop tanks, C view, G gear, B brake, L auto-land, E (twice) eject, P pause.</small>
 </section>
 <section id="briefing" class="screen" hidden>
   <h2 id="btitle"></h2>

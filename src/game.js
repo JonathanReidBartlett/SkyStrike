@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { ENEMIES, WEAPONS, WEATHER, getRound, FLIGHT } from './config.js';
 import { arm, defaultLoadout, CAPACITY } from './arsenal.js';
 import { setTheme } from './terrain.js';
-import { createPlane, stepPlane, forwardOf } from './flight.js';
+import { createPlane, stepPlane, forwardOf, mach } from './flight.js';
 import { heightAt } from './terrain.js';
 
 const V = () => new THREE.Vector3();
@@ -26,6 +26,7 @@ export function createGame(n, loadout = defaultLoadout()) {
     phase: 'takeoff', reason: '', time: 0, airTime: 0, maxAlt: 0, score: 0, kills: 0,
     target: null, lockTime: 0, locked: false, laserHeat: 0, overheated: false, laserOn: false,
     gunCooldown: 0, flareCooldown: 0, spawnTimer: 2, nextId: 1,
+    cam: null, lastCam: -99, killcam: true, dying: null, eject: null, ejected: false, mach: 0,
   };
 }
 
@@ -84,14 +85,20 @@ function damageEnemy(g, e, amount) {
 }
 
 function damagePlayer(g, amount, by) {
-  if (finished(g)) return;
+  if (finished(g) || g.dying || g.phase === 'ejected') return;
   if (g.kit.armor) amount *= 0.65;
   g.sinceHit = 0;
   const soaked = Math.min(g.shield, amount);
   g.shield -= soaked;
   g.plane.hp -= amount - soaked;
   emit(g, soaked ? 'shield' : 'hit');
-  if (g.plane.hp <= 0) { g.plane.hp = 0; fail(g, by); }
+  if (g.plane.hp <= 0) {
+    // The jet is going down: a few seconds to eject before it blows up.
+    g.plane.hp = 0;
+    g.dying = { t: 4.5, reason: by };
+    emit(g, 'mayday');
+    emit(g, 'message', { text: 'EJECT! EJECT!' });
+  }
 }
 
 export function dropFlares(g) {
@@ -128,8 +135,75 @@ export function jettisonTanks(g) {
   return true;
 }
 
+/** Leave the jet (Martin-Baker style: canopy off, rocket seat, parachute). Works even on the ground. */
+export function eject(g) {
+  if (finished(g) || g.phase === 'ejected') return false;
+  const p = g.plane;
+  g.phase = 'ejected';
+  g.cam = null;
+  g.laserOn = false;
+  g.eject = {
+    pos: p.pos.clone().add(V().set(0, 3, 0)),
+    vel: forwardOf(p.quat).multiplyScalar(p.speed * 0.45).add(V().set(0, 55, 0)),
+    t: 0,
+  };
+  emit(g, 'eject');
+  emit(g, 'message', { text: 'EJECTING' });
+  return true;
+}
+
+function stepEjected(g, dt) {
+  const e = g.eject, p = g.plane;
+  g.time += dt;
+  e.t += dt;
+  if (e.t < 0.8) e.vel.y += 35 * dt;
+  else e.vel.lerp(V().set(0, -9, 0), Math.min(1, 1.6 * dt)); // parachute open
+  e.pos.addScaledVector(e.vel, dt);
+  const ground = heightAt(e.pos.x, e.pos.z) + 1;
+  if (e.pos.y <= ground) { e.pos.y = ground; e.vel.set(0, 0, 0); }
+  p.throttle = 0;
+  if (p.onGround) {
+    p.speed = Math.max(0, p.speed - 6 * dt);
+    p.pos.addScaledVector(forwardOf(p.quat), p.speed * dt);
+  } else if (!g.jetGone) {
+    p.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0.3, 0, 1).normalize(), 0.8 * dt));
+    p.pos.addScaledVector(forwardOf(p.quat), p.speed * dt);
+    p.pos.y -= 22 * e.t * dt;
+    if (p.pos.y <= heightAt(p.pos.x, p.pos.z) + 2) { g.jetGone = true; emit(g, 'explosion', { pos: p.pos.clone(), big: true }); }
+  }
+  if (e.t > 7) {
+    g.phase = 'failed';
+    g.ejected = true;
+    g.reason = 'Pilot recovered. The jet is lost';
+  }
+}
+
+export const skipCam = (g) => { if (g.cam) { g.cam = null; g.lastCam = g.time; } };
+
+/** The kill camera rides along with a missile that is about to destroy its target. */
+function updateCam(g, dt) {
+  const c = g.cam;
+  if (!c) return;
+  c.t += dt;
+  const t = c.m.target;
+  if (c.hit === null) {
+    if (t && !t.dead) c.at.copy(t.pos);
+    if (t?.dead || c.m.life <= 0) c.hit = 0;
+  } else c.hit += dt;
+  if ((c.hit !== null && c.hit > (t?.dead ? 0.9 : 0.3)) || c.t > 4) skipCam(g);
+}
+
+function wantsCam(g, m) {
+  const t = m.target;
+  if (!g.killcam || g.cam || m.stats.count || !t || t.dead || g.time - g.lastCam < 8) return false;
+  const fooled = t.def.flares && !m.stats.flareproof && m.roll < t.def.flares;
+  if (fooled || m.stats.damage < t.hp) return false;
+  if (g.missiles.some((x) => x.hostile && !x.decoy && !x.jammed)) return false; // don't look away from danger
+  return m.pos.distanceTo(t.pos) < (m.stats.speed + g.plane.speed * 0.5) * 0.7;
+}
+
 function launch(g, from, dir, stats, target, hostile) {
-  g.missiles.push({ pos: from.clone(), dir: dir.clone().normalize(), stats, target, hostile, life: stats.life, decoy: null, arm: 0.25 });
+  g.missiles.push({ pos: from.clone(), dir: dir.clone().normalize(), stats, target, hostile, life: stats.life, decoy: null, arm: 0.25, roll: Math.random() });
   emit(g, 'missile', { hostile });
 }
 
@@ -302,6 +376,7 @@ function updateProjectiles(g, dt) {
       if (ang > 1e-3) m.dir.lerp(want, Math.min(1, (m.stats.turn * dt) / ang)).normalize();
       if (m.hostile && ang > 1.6) m.life = Math.min(m.life, 0.5);
     }
+    if (!m.hostile && wantsCam(g, m)) g.cam = { m, at: m.target.pos.clone(), t: 0, hit: null };
     const prev = m.pos.clone();
     m.pos.addScaledVector(m.dir, (m.stats.speed + (m.hostile ? 0 : p.speed * 0.5)) * dt);
     if (m.hostile) {
@@ -309,7 +384,7 @@ function updateProjectiles(g, dt) {
     } else if (m.arm <= 0) {
       for (const e of g.enemies) {
         if (e.dead || !segmentHits(prev, m.pos, e.pos, 25 * e.def.size)) continue;
-        if (e.def.flares && !m.stats.flareproof && !m.flareChecked && Math.random() < e.def.flares) { m.flareChecked = true; emit(g, 'message', { text: `${e.def.name} USED FLARES` }); m.life = 0; }
+        if (e.def.flares && !m.stats.flareproof && m.roll < e.def.flares) { emit(g, 'message', { text: `${e.def.name} USED FLARES` }); m.life = 0; }
         else { damageEnemy(g, e, m.stats.damage); emit(g, 'explosion', { pos: m.pos.clone() }); m.life = 0; }
         break;
       }
@@ -349,11 +424,20 @@ export function objectiveText(g) {
 
 export function stepGame(g, input, dt) {
   if (finished(g)) return;
+  if (g.phase === 'ejected') return stepEjected(g, dt);
   const p = g.plane, wx = g.weather;
   g.time += dt;
   g.flareCooldown -= dt;
+  if (g.dying) {
+    g.dying.t -= dt;
+    if (g.dying.t <= 0) return fail(g, g.dying.reason);
+    input = { pitch: -0.2, roll: 0.9, throttle: 0, brake: false };
+  }
   const res = stepPlane(p, input, dt, { turb: wx.turb, wind: wx.wind });
-  if (res?.crash) return fail(g, p.fuel <= 0 ? `Out of fuel. ${res.crash}` : res.crash);
+  if (res?.crash) return fail(g, g.dying ? g.dying.reason : p.fuel <= 0 ? `Out of fuel. ${res.crash}` : res.crash);
+  const m = mach(p);
+  if (m >= 1 && g.mach < 1) { emit(g, 'boom'); emit(g, 'message', { text: 'SUPERSONIC' }); }
+  g.mach = m;
   if (res === 'takeoff' && g.phase === 'takeoff') g.phase = 'objective';
   if (res === 'touchdown') emit(g, 'touchdown');
 
@@ -393,11 +477,12 @@ export function stepGame(g, input, dt) {
   g.sinceHit += dt;
   if (g.kit.shield && g.sinceHit > 4) g.shield = Math.min(g.kit.shield, g.shield + 6 * dt);
   if (g.kit.repair && p.hp < 60) p.hp = Math.min(60, p.hp + 1.2 * dt);
-  updatePlayerWeapons(g, input, dt);
+  if (!g.dying) updatePlayerWeapons(g, input, dt);
   for (const e of g.enemies) updateEnemy(g, e, dt);
   updateProjectiles(g, dt);
+  updateCam(g, dt);
 
-  if (p.onGround && p.speed < 3) {
+  if (p.onGround && p.speed < 3 && !g.dying) {
     if (g.phase === 'return') {
       g.phase = 'won';
       g.score += 500 + Math.round(p.hp * 5 + p.fuel * 3);

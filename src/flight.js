@@ -16,6 +16,9 @@ export function createPlane(fuel = 100) {
   };
 }
 
+/** Mach number: the speed of sound falls as you climb. */
+export const mach = (p) => p.speed / (340.3 - 0.0039 * clamp(p.pos.y, 0, 11000));
+
 export function attitude(p) {
   const f = forwardOf(p.quat);
   const r = new THREE.Vector3(1, 0, 0).applyQuaternion(p.quat);

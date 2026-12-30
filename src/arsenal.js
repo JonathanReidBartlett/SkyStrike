@@ -95,6 +95,9 @@ export function arm(loadout) {
   };
 }
 
+/** Ejecting loses the jet, but half of the kill bounty still comes home. */
+export const salvage = (g) => Math.round(g.score / 20);
+
 export const parTime = (round) => (round.goal ? 150 : 90 + 45 * round.enemies.length);
 
 /** Coins for a won sortie, as [label, coins] lines. Replays pay half. */

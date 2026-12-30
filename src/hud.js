@@ -1,7 +1,7 @@
 // 2D overlay: cockpit frame, instruments, radar, targeting and warnings.
 import * as THREE from 'three';
 import { WEAPONS, FLIGHT } from './config.js';
-import { attitude, forwardOf } from './flight.js';
+import { attitude, forwardOf, mach } from './flight.js';
 import { objectiveText, currentWeapon, threats } from './game.js';
 
 const GREEN = '#53ff9a', AMBER = '#ffc247', RED = '#ff5148';
@@ -146,6 +146,7 @@ export function createHud(canvas) {
   function warnings(g) {
     const p = g.plane, list = [];
     const { incoming, locking, pullUp } = threats(g);
+    if (g.dying) list.push([keys ? 'EJECT! PRESS E' : 'EJECT! EJECT!', RED, true]);
     if (locking && !incoming.length) list.push(['ENEMY LOCKING - BREAK!', AMBER, true]);
     if (incoming.length) list.push([`MISSILE ${(Math.min(...incoming.map((m) => m.pos.distanceTo(p.pos))) / 1000).toFixed(1)} km - ${keys ? 'PRESS X' : 'FLARE!'}`, RED, true]);
     else if (g.enemies.some((e) => e.def.gun && e.pos.distanceTo(p.pos) < 1200 && e.dir.angleTo(v.copy(p.pos).sub(e.pos)) < 0.25)) list.push(['BANDIT ON YOU - BREAK!', AMBER, true]);
@@ -163,6 +164,15 @@ export function createHud(canvas) {
     keys = extra.keys;
     ctx.clearRect(0, 0, W, H);
     const p = g.plane, att = attitude(p);
+    messageT -= dt;
+    if (g.cam || g.phase === 'ejected') {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, H * 0.09);
+      ctx.fillRect(0, H * 0.91, W, H * 0.09);
+      if (g.cam) text('KILL CAM  -  FIRE TO SKIP', W / 2, H * 0.955, 13, '#fff');
+      if (messageT > 0) text(message, W / 2, H * 0.8, 17, '#fff');
+      return;
+    }
     targeting(g, camera);
     if (view === 0) { cockpit(att); gearLamps(p); }
 
@@ -171,6 +181,9 @@ export function createHud(canvas) {
     text(`SPD ${Math.round(p.speed * 1.94)} kt`, W * 0.17, ly, compact ? 14 : 18);
     text(`ALT ${Math.round(p.pos.y - FLIGHT.gearHeight)} m`, W * 0.79, ly, compact ? 14 : 18);
     text(`V/S ${Math.round(p.vspeed)}`, W * 0.79, ly + 20, 11);
+    const pull = 1 + 6.5 * Math.abs(p.stick.pitch) * Math.min(1, Math.max(0, (p.speed - 80) / 150));
+    text(`M ${mach(p).toFixed(2)}`, W * 0.17, ly + 35, 11);
+    if (!p.onGround) text(`G ${pull.toFixed(1)}`, W * 0.79, ly + 35, 11, pull > 6.5 ? AMBER : GREEN);
     text(`THR ${p.throttle > 0.92 ? 'AB' : Math.round(p.throttle * 100) + '%'}`, W * 0.17, ly + 20, 11, p.throttle > 0.92 ? AMBER : GREEN);
     const hdg = Math.round((att.heading * 180) / Math.PI + 360) % 360;
     const top = W < 620 ? 190 : 42;
@@ -207,7 +220,6 @@ export function createHud(canvas) {
       if (!blink || Math.floor(g.time * 4) % 2 === 0) text(msg, W / 2, H * 0.22 + i * 22, 18, color);
     });
     if (extra.auto) text('AUTO-LAND ENGAGED', W / 2, H * 0.68, 13, '#6fc3ff');
-    messageT -= dt;
     if (messageT > 0) text(message, W / 2, H * 0.62, 15, '#fff');
     hitT = Math.max(0, hitT - dt);
     if (hitT > 0) { ctx.fillStyle = `rgba(255,40,20,${hitT})`; ctx.fillRect(0, 0, W, H); }

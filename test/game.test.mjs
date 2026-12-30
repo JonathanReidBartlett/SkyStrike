@@ -1,7 +1,7 @@
 // Headless checks: the flight model can take off and land, and rounds progress.
 import test from 'node:test';
 import assert from 'node:assert';
-import { createGame, stepGame, threats } from '../src/game.js';
+import { createGame, stepGame, threats, eject } from '../src/game.js';
 import { autoland, steer } from '../src/autopilot.js';
 import { getRound, CAMPAIGN_LENGTH } from '../src/config.js';
 
@@ -101,4 +101,31 @@ test('pull up warning fires in a dive toward the ground only', () => {
   assert.ok(threats(g).pullUp);
   p.pos.y = 3000;
   assert.ok(!threats(g).pullUp);
+});
+
+test('a fatal hit leaves time to eject; ignoring it loses the jet', () => {
+  const hit = (g) => g.shots.push({ pos: g.plane.pos.clone(), vel: g.plane.pos.clone().set(0, 0, 1), life: 1, hostile: true, damage: 500 });
+  const airborne = () => { const g = createGame(2); run(g, climb, 25, () => g.plane.pos.y > 300); return g; };
+  const a = airborne();
+  hit(a);
+  stepGame(a, climb(a), DT);
+  assert.ok(a.dying && a.phase !== 'failed');
+  assert.ok(eject(a));
+  run(a, climb, 10, () => a.phase === 'failed');
+  assert.ok(a.ejected && a.eject.pos.y > 0);
+  const b = airborne();
+  hit(b);
+  run(b, climb, 8, () => b.phase === 'failed');
+  assert.ok(b.phase === 'failed' && !b.ejected);
+});
+
+test('the kill cam follows a lethal missile and then lets go', () => {
+  const g = createGame(2);
+  run(g, climb, 60, () => g.enemies.length > 0);
+  const e = g.enemies[0];
+  g.missiles.push({ pos: e.pos.clone().addScaledVector(e.dir, -150), dir: e.dir.clone(), stats: { speed: 500, turn: 3, damage: 500, life: 8 }, target: e, hostile: false, life: 8, arm: 0, decoy: null, roll: 0.99 });
+  let seen = false;
+  run(g, climb, 5, () => { seen ||= !!g.cam; return seen && !g.cam; });
+  assert.ok(seen, 'cam never started');
+  assert.ok(!g.cam && g.kills === 1);
 });
