@@ -9,6 +9,8 @@ import { mach } from './flight.js';
 import { makeCarrier } from './carrier.js';
 import { makeGroundTarget } from './targets.js';
 import { fromLanding, LANDING, CARRIER } from './bases.js';
+import { makeTankerModel } from './tankerModel.js';
+import { wingUp } from './wingman.js';
 
 const mat = (color, extra = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
 const glow = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, fog: false });
@@ -230,6 +232,19 @@ export function createWorld(canvas) {
     }
   }
 
+  // Wingman, tanker and the player's refuelling probe
+  const wingJet = makeJet(0x77889c, 1, 'player');
+  const tankerModel = makeTankerModel();
+  const probe = new THREE.Group();
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 3.4, 8).rotateX(Math.PI / 2), mat(0x565f6b));
+  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.45, 8).rotateX(Math.PI / 2), mat(0x20252c));
+  boom.position.set(1.15, 0.65, -5.8);
+  tip.position.set(1.3, 0.7, -7.5);
+  boom.rotation.y = -0.09;
+  probe.add(boom, tip);
+  wingJet.visible = tankerModel.visible = false;
+  scene.add(wingJet, tankerModel, probe); // the probe is separate so you see it from the cockpit too
+
   const fx = createFx(scene);
   let weather = null, flash = 0, game0 = null;
   const skyColor = new THREE.Color();
@@ -271,6 +286,23 @@ export function createWorld(canvas) {
       puffAt(tmp.copy(p.pos).add(offset.set((Math.random() - 0.5) * 3, -2.6, 4)), 0xf2f6fa, 2.5, 1.4, new THREE.Vector3(0, 3, 0), 4);
     }
     forwardOf(p.quat, fwd);
+    probe.visible = !!p.probe && !game.eject && !game.cam;
+    probe.position.copy(p.pos);
+    probe.quaternion.copy(p.quat);
+    wingJet.visible = wingUp(game);
+    if (wingJet.visible) {
+      const w = game.wing;
+      wingJet.position.copy(w.pos);
+      wingJet.lookAt(tmp.copy(w.pos).sub(w.dir));
+      animateJet(wingJet, { throttle: w.target ? 1 : 0.7, roll: 0, pitch: 0, gear: 0, tanks: 0, flaps: 0 }, dt);
+      if (w.hp < 80 && Math.random() < 0.4) puffAt(w.pos, 0x444444, 2, 1, new THREE.Vector3(), 4);
+    }
+    tankerModel.visible = !!game.tanker;
+    if (game.tanker) {
+      tankerModel.position.copy(game.tanker.pos);
+      tankerModel.quaternion.copy(game.tanker.quat);
+      for (const pr of tankerModel.userData.props) pr.rotation.z += dt * 40;
+    }
     fx.update(game, view, dt);
     if (game.dying && Math.random() < 0.8) {
       puffAt(p.pos, 0x222222, 3, 1.6, new THREE.Vector3(), 6);

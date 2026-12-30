@@ -34,6 +34,7 @@ test('sitting still is not a win and nothing crashes', () => {
 test('enemies spawn and every round runs without errors', () => {
   for (let n = 2; n <= CAMPAIGN_LENGTH + 5; n++) {
     const g = createGame(n);
+    if (g.round.dryTanks) g.taken = 20; // as if already refuelled
     run(g, (s) => ({ ...climb(s), fire: true, firePressed: true }), 60, () => g.phase === 'failed');
     assert.ok(g.enemies.length + g.kills > 0, `round ${n} had no enemies (${g.reason})`);
     assert.ok(Number.isFinite(g.plane.pos.x + g.plane.pos.y + g.plane.pos.z));

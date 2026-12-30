@@ -32,16 +32,23 @@ function carrierLand(p, state, deck) {
   p.gear = true;
   p.hook = true;
   if (d < -150 || (d < 1200 && Math.abs(off) > 90)) state.stage = 'fix'; // wave off
+  // Lean into a crosswind: the longer we sit off the centreline, the more we crab.
+  state.crab = clamp((state.crab ?? 0) + off / 60 / 3000, -0.25, 0.25);
   const want = deckNow + Math.max(0, d) * LANDING.slope;
   const pitch = clamp((want - p.pos.y) / 160 - LANDING.slope, -0.13, 0.12);
-  const cmd = steer(p, axis - clamp(off / 260, -0.6, 0.6), pitch, clamp(0.3 + (106 - p.speed) * 0.03, 0, 0.9));
+  const cmd = steer(p, axis - clamp(off / 260 + state.crab, -0.6, 0.6), pitch, clamp(0.3 + (106 - p.speed) * 0.03, 0, 0.9));
   cmd.brake = p.speed > 135;
   return cmd;
 }
 
 /** Holds state across calls: {stage}. Ashore it approaches from the south, heading north. */
 export function autoland(p, state, base = 'land', deck = null) {
-  if (p.onGround) return { pitch: 0, roll: 0, throttle: p.surface === 'carrier' && !p.trap ? 1 : 0, brake: true };
+  if (p.onGround) {
+    if (p.surface === 'carrier') return { pitch: 0, roll: 0, throttle: p.trap ? 0 : 1, brake: true };
+    // Kick out the crab and steer back to the centreline as we roll out.
+    const want = clamp(-p.pos.x / 120, -0.3, 0.3);
+    return { pitch: 0, roll: clamp((want - attitude(p).heading) * 5, -1, 1), throttle: 0, brake: true };
+  }
   if (base === 'carrier') return carrierLand(p, state, deck);
   const fixZ = RUNWAY.halfLen + 4000;
   state.stage ??= 'fix';
@@ -55,7 +62,8 @@ export function autoland(p, state, base = 'land', deck = null) {
   const aimZ = RUNWAY.halfLen - 350;
   const dist = p.pos.z - aimZ;
   if (dist < -900 || (dist < 1500 && Math.abs(p.pos.x) > 140)) state.stage = 'fix';
-  const heading = clamp(-p.pos.x / 500, -0.6, 0.6);
+  if (dist < 3000) state.crab = clamp((state.crab ?? 0) + p.pos.x / 60 / 4000, -0.25, 0.25);
+  const heading = clamp(-p.pos.x / 500 - (state.crab ?? 0), -0.6, 0.6);
   const wantAlt = Math.max(0, dist) * 0.09;
   let pitch = clamp((wantAlt - p.pos.y) / 250 - 0.085, -0.13, 0.12);
   if (p.pos.y < 25) pitch = -0.02; // flare

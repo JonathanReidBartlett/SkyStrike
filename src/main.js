@@ -3,6 +3,9 @@ import { createHud } from './hud.js';
 import { createInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createGame, stepGame, cycleWeapon, cycleTarget, dropFlares, jettisonTanks, eject, skipCam, toggleHook, deckState } from './game.js';
+import { orderWingman, ORDERS, CALLSIGN } from './wingman.js';
+import { toggleProbe } from './tanker.js';
+import { newRival, recordRival } from './rival.js';
 import { autoland } from './autopilot.js';
 import { getRound, WEATHER, CAMPAIGN_LENGTH, DRILLS } from './config.js';
 import { THEMES } from './terrain.js';
@@ -12,6 +15,7 @@ const $ = (id) => document.getElementById(id);
 const SAVE = 'skystrike-save-v1';
 let save = { unlocked: 1, best: {}, invert: false, killcam: true, coins: shop.START_COINS, owned: shop.starterItems(), loadout: shop.defaultLoadout() };
 try { save = { ...save, ...JSON.parse(localStorage.getItem(SAVE)) }; } catch {}
+save.rival ??= newRival();
 // Drop tanks became standard issue: give them to saves made before that.
 if (!save.tanksIssued) {
   if (!save.owned.includes('tank')) save.owned.push('tank');
@@ -31,6 +35,8 @@ const hud = createHud($('hud'));
 const audio = createAudio();
 const input = createInput(action, save);
 
+const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, local
+let shareText = '';
 let game = null, view = 0, paused = false, auto = null, selected = save.unlocked, endTimer = 0, ejectArmed = 0;
 
 function resize() {
@@ -68,6 +74,9 @@ function menu() {
     b.onclick = () => brief(id);
     drills.appendChild(b);
   }
+  const day = today();
+  $('daily').onclick = () => brief(`daily:${day}`);
+  $('dailyinfo').textContent = save.daily?.date === day ? `${day}: your best ${save.daily.best}` : `${day}: not flown yet`;
   $('invert').checked = save.invert;
   $('killcam').checked = save.killcam;
   $('coins').textContent = `${save.coins} coins`;
@@ -82,10 +91,15 @@ function brief(n) {
   hud.clear();
   const r = getRound(n);
   $('btitle').textContent = r.drill ? r.name : `Round ${n}: ${r.name}`;
-  $('btext').textContent = r.brief;
+  $('btext').textContent = r.brief
+    + (r.wingman ? ` ${CALLSIGN} flies on your wing: F changes his orders.` : '')
+    + (r.rival ? ' JACKAL has been sighted in this area.' : '')
+    + (r.tanker && !r.dryTanks && !r.airstart ? ' A tanker is on station: V for the probe.' : '');
+  // Everyone flies the daily with the same jet.
+  $('arm').hidden = !!r.daily;
   const place = (k) => (k === 'carrier' ? 'carrier' : 'airfield');
   $('binfo').textContent = `Launch: ${place(r.from)}  |  Recover: ${place(r.to)}  |  ${THEMES[r.theme].label}  |  ${WEATHER[r.weather].label}  |  Fuel ${r.fuel}%  |  Hostiles ${r.enemies.length}${r.ground ? `  |  Ground targets ${r.ground.length}` : ''}  |  Target time ${shop.parTime(r)} s`;
-  drawLoadout();
+  if (!r.daily) drawLoadout();
   show('briefing');
 }
 
@@ -158,7 +172,8 @@ function closeStore() {
 
 function start() {
   audio.start();
-  game = createGame(selected, save.loadout);
+  const daily = String(selected).startsWith('daily:');
+  game = createGame(selected, daily ? shop.defaultLoadout() : save.loadout, { rival: { ...save.rival } });
   game.killcam = save.killcam;
   ejectArmed = 0;
   paused = false; auto = null; endTimer = 0;
@@ -190,6 +205,8 @@ function action(a) {
   if (a === 'flare') dropFlares(game);
   if (a === 'tanks') jettisonTanks(game);
   if (a === 'hook') toggleHook(game);
+  if (a === 'probe') toggleProbe(game);
+  if (a === 'wingman' && orderWingman(game)) hud.say(ORDERS[game.wing.order]);
   if (a === 'gear' && !game.plane.onGround) {
     const p = game.plane;
     if (p.fail.gear && p.gear) hud.say('GEAR IS LOCKED DOWN');
@@ -203,6 +220,10 @@ function action(a) {
 
 function finish() {
   const won = game.phase === 'won';
+  recordRival(save.rival, game.rivalResult);
+  persist();
+  const day = game.round.daily;
+  shareText = '';
   const pay = $('pay');
   pay.innerHTML = '';
   if (won) {
@@ -225,10 +246,27 @@ function finish() {
   $('rtext').textContent = won ? `Score ${game.score}  |  Kills ${game.kills}`
     : `${game.reason}. ${saved ? `You still earned ${saved} coins for your kills.` : 'No coins for a lost jet.'}`;
   $('next').hidden = !won || !!game.round.drill;
+  if (won && day) {
+    const score = shop.dailyScore(game), t = Math.round(game.airTime);
+    const best = Math.max(score, save.daily?.date === day ? save.daily.best : 0);
+    save.daily = { date: day, best };
+    persist();
+    $('rtext').textContent = `Daily score ${score}  |  Best today ${best}`;
+    shareText = `Sky Strike daily ${day}: ${score} points. ${game.kills} kills, ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} in the air, hull ${Math.round(game.plane.hp)}%.`;
+  }
+  if (game.rivalResult) $('rtext').textContent += game.rivalResult === 'escaped' ? '  |  JACKAL escaped. He will be back, with more' : '  |  You shot down JACKAL';
+  $('share').hidden = !shareText;
+  $('sharetext').hidden = true;
   if (won && game.diverted) $('rtext').textContent += `  |  Diverted ${game.round.to === 'carrier' ? 'ashore' : 'to the carrier'}`;
   show('result');
 }
 
+$('share').onclick = () => {
+  // Some embedded views block the clipboard, so always show the text to copy by hand too.
+  $('sharetext').textContent = shareText;
+  $('sharetext').hidden = false;
+  navigator.clipboard?.writeText(shareText).then(() => { $('share').textContent = 'Copied'; }).catch(() => {});
+};
 $('fly').onclick = start;
 $('back').onclick = menu;
 $('resume').onclick = () => action('pause');
@@ -268,6 +306,7 @@ function frame(now) {
   for (const e of game.events) {
     audio.event(e);
     if (e.type === 'message') hud.say(e.text);
+    if (e.type === 'radio') hud.radio(e.text, e.who === 'JACKAL');
     if (e.type === 'hit') { hud.hit(); navigator.vibrate?.(80); }
     if (e.type === 'explosion') world.explode(e.pos, e.big);
     if (e.type === 'spark') world.spark(e.pos);
@@ -275,6 +314,8 @@ function frame(now) {
   game.events.length = 0;
   // Auto-land is a training aid for the first three rounds.
   $('autobtn').hidden = !(game.phase === 'return' && (game.round.drill || game.round.n <= 3));
+  $('wingbtn').hidden = !(game.wing?.joined && !game.wing.down);
+  $('probebtn').hidden = !(game.tanker && !game.plane.onGround);
   $('hookbtn').hidden = !(game.atSea && !game.plane.onGround && (game.phase === 'return' || game.plane.hook));
   world.update(game, view, step);
   $('ejectbtn').hidden = !(game.dying || (game.plane.hp < 45 || game.plane.fuel < 8) && game.phase !== 'ejected');

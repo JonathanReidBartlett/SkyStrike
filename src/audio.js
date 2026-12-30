@@ -1,9 +1,11 @@
 // Synthesised sound, so there are no asset files to load.
 import { PULL_UP_WAV } from './voice.js';
+import { RADIO_WAVS } from './radio.js';
 import { threats } from './game.js';
 
 export function createAudio() {
-  let ac, engine, engineGain, noise, voice, muted = false, beepT = 0, voiceT = 0;
+  const calls = {};
+  let radioFree = 0, ac, engine, engineGain, noise, voice, muted = false, beepT = 0, voiceT = 0;
 
   function start() {
     if (ac) return ac.resume();
@@ -19,8 +21,22 @@ export function createAudio() {
     engineGain = ac.createGain(); engineGain.gain.value = 0;
     src.connect(engine).connect(engineGain).connect(ac.destination);
     src.start();
-    const bytes = Uint8Array.from(atob(PULL_UP_WAV), (c) => c.charCodeAt(0));
-    ac.decodeAudioData(bytes.buffer, (buffer) => (voice = buffer));
+    const decode = (wav, done) => ac.decodeAudioData(Uint8Array.from(atob(wav), (c) => c.charCodeAt(0)).buffer, done);
+    decode(PULL_UP_WAV, (buffer) => (voice = buffer));
+    for (const [key, wav] of Object.entries(RADIO_WAVS)) decode(wav, (buffer) => (calls[key] = buffer));
+  }
+  // Radio calls queue up behind each other so two voices never talk at once.
+  function transmit(key) {
+    const buffer = calls[key];
+    if (!buffer || muted || radioFree > ac.currentTime + 2.5) return;
+    const s = ac.createBufferSource(), band = ac.createBiquadFilter(), g = ac.createGain();
+    const at = Math.max(ac.currentTime, radioFree);
+    s.buffer = buffer;
+    band.type = 'bandpass'; band.frequency.value = 1500; band.Q.value = 0.8;
+    g.gain.value = 1.3;
+    s.connect(band).connect(g).connect(ac.destination);
+    s.start(at);
+    radioFree = at + buffer.duration + 0.2;
   }
   function say() {
     if (!voice || muted) return;
@@ -66,6 +82,7 @@ export function createAudio() {
   return {
     start,
     event(e) {
+      if (e.type === 'radio') transmit(e.voice);
       if (e.type === 'gun') burst(0.07, 1800, 0.18);
       if (e.type === 'rail') { tone(1800, 0.3, 'sawtooth', 0.15, 120); burst(0.4, 2500, 0.3); }
       if (e.type === 'shield') tone(500, 0.15, 'sine', 0.15, 900);

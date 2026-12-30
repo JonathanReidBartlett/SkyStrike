@@ -19,6 +19,8 @@ To play from a phone link, turn on GitHub Pages: Settings → Pages → Deploy f
 | Flares | FLARE | X |
 | Jettison drop tanks | TANKS | R |
 | Tailhook (carrier) | HOOK | H |
+| Wingman orders (form up, attack, cover) | WINGMAN | F |
+| Refuelling probe | PROBE | V |
 | Eject (press twice) | EJECT (shows when hurt) | E |
 | View (cockpit, chase, side) | VIEW | C |
 | Gear / brake | GEAR / BRAKE | G / B |
@@ -36,6 +38,18 @@ npm run build     # writes docs/index.html
 
 Round ladder, weapons, enemies and weather are all tuned in `src/config.js`.
 
+## What's in the missions
+
+- **Thirteen rounds**, launching from runways or a carrier. Carrier landings need gear and hook down; follow the meatball.
+- **Strike missions:** select bombs (Q) and release when the pipper is on the target. Missiles can't lock ground targets.
+  SAM sites lose you when a hill is in the way.
+- **Battle damage:** engine, fuel, gear, controls and radar can fail. Eject if the jet is lost.
+- **DUKE**, your wingman, joins most rounds from round 4.
+- **Refuelling:** put the probe out, match the tanker's speed and fly into the basket.
+- **JACKAL**, a rival ace, runs when hurt and returns better equipped.
+- **Daily challenge:** one setup per date with a standard jet, and a score you can copy and send.
+- **Practice:** carrier quals, strike range, night traps, tanker practice.
+
 ## Coins, store and loadout
 
 Win a round to earn coins for speed (flight time under target), fuel, ammo and hull. Replays pay half.
@@ -46,8 +60,6 @@ a heavier jet accelerates and turns up to 12% worse. Items and prices are in `sr
 
 - More jets to buy and paint schemes
 - Tilt-to-fly option
-- Carrier takeoff and landing rounds
-- Mid-air refueling
-- Ground targets: SAM sites, ships, bombing runs
-- Wingman
+- Anti-ship missions
+- More realistic drag and energy physics
 - Android APK wrapper (Capacitor) for side-loading

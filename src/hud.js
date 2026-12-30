@@ -6,13 +6,15 @@ import { objectiveText, currentWeapon, threats, deckState, releaseVelocity } fro
 import { impactPoint } from './ground.js';
 import { FAILURES } from './damage.js';
 import { LANDING, CARRIER, toLanding, deckY } from './bases.js';
+import { wingUp, ORDERS, CALLSIGN } from './wingman.js';
+import { droguePos, probePos, fuelCap } from './tanker.js';
 
-const GREEN = '#53ff9a', AMBER = '#ffc247', RED = '#ff5148';
+const GREEN = '#53ff9a', AMBER = '#ffc247', RED = '#ff5148', BLUE = '#6fc3ff';
 const v = new THREE.Vector3();
 
 export function createHud(canvas) {
   const ctx = canvas.getContext('2d');
-  let keys = false, W = 0, H = 0, message = '', messageT = 0, hitT = 0;
+  let keys = false, W = 0, H = 0, message = '', messageT = 0, hitT = 0, call = '', callT = 0, callColor = BLUE;
 
   function resize(w, h) {
     const r = Math.min(window.devicePixelRatio, 2);
@@ -113,6 +115,8 @@ export function createHud(canvas) {
       const [tx, ty] = map(t.pos), r = 4;
       line([[tx, ty - r], [tx + r, ty], [tx, ty + r], [tx - r, ty], [tx, ty - r]], t.def.required ? AMBER : RED, 1.5);
     }
+    if (wingUp(g)) { const [wx, wy] = map(g.wing.pos); line([[wx, wy - 6], [wx + 4, wy + 4], [wx - 4, wy + 4], [wx, wy - 6]], BLUE, 2); }
+    if (g.tanker) { const [tx, ty] = map(g.tanker.pos); circle(tx, ty, 5, BLUE, 2); text('T', tx, ty, 8, BLUE); }
     for (const m of g.missiles) if (m.hostile) { const [mx, my] = map(m.pos); circle(mx, my, 3, AMBER); }
     line([[x, y - 7], [x + 5, y + 5], [x - 5, y + 5], [x, y - 7]]);
   }
@@ -168,6 +172,39 @@ export function createHud(canvas) {
     if (on) text('RELEASE', s.x, y + 24, 13, RED);
   }
 
+  /** Wingman label, tanker marker and, with the probe out, a steering box for the basket. */
+  function friends(g, camera) {
+    const p = g.plane;
+    const mark = (pos, label, color) => {
+      const s = project(v.copy(pos).clone(), camera);
+      if (s.behind || s.x < 20 || s.x > W - 20 || s.y < 20 || s.y > H - 20) return;
+      line([[s.x - 8, s.y + 6], [s.x, s.y - 7], [s.x + 8, s.y + 6]], color, 2);
+      text(label, s.x, s.y - 18, 10, color);
+    };
+    if (wingUp(g)) {
+      const far = g.wing.pos.distanceTo(p.pos);
+      mark(g.wing.pos, far < 150 ? CALLSIGN : `${CALLSIGN} ${(far / 1000).toFixed(1)}`, BLUE);
+    }
+    if (!g.tanker) return;
+    const gap = droguePos(g.tanker).sub(probePos(p)), d = gap.length();
+    if (d > 250) mark(g.tanker.pos, `TANKER ${(p.pos.distanceTo(g.tanker.pos) / 1000).toFixed(1)}`, BLUE);
+    if (!p.probe || p.onGround) return;
+    if (g.contact) {
+      text(`CONTACT - TAKING ON FUEL, ${Math.floor((100 * p.fuel) / fuelCap(g))}% FULL`, W / 2, H * 0.74, 14, GREEN);
+      return;
+    }
+    if (d > 2500) return;
+    const b = project(droguePos(g.tanker), camera);
+    if (!b.behind) circle(b.x, b.y, 11, BLUE, 2);
+    const closure = Math.round((p.speed - g.tanker.speed) * 1.94);
+    const f = forwardOf(p.quat), right = v.set(-f.z, 0, f.x).normalize().dot(gap), up = gap.y;
+    const hint = [Math.abs(right) > 4 ? `${right > 0 ? 'RIGHT' : 'LEFT'} ${Math.abs(Math.round(right))}` : '',
+      Math.abs(up) > 4 ? `${up > 0 ? 'UP' : 'DOWN'} ${Math.abs(Math.round(up))}` : ''].filter(Boolean).join('  ');
+    text(`BASKET ${Math.round(d)} m  ${hint}`, W / 2, H * 0.71, 13, BLUE);
+    const fast = closure > (d < 200 ? 30 : 140), slow = closure < (d > 200 ? 0 : -8);
+    text(`CLOSING ${closure} kt${fast ? ' - SLOW DOWN' : slow ? ' - ADD POWER' : ''}`, W / 2, H * 0.76, 13, fast || slow ? AMBER : GREEN);
+  }
+
   function targeting(g, camera) {
     const p = g.plane, key = currentWeapon(g), w = WEAPONS[key];
     for (const e of g.enemies) {
@@ -219,7 +256,7 @@ export function createHud(canvas) {
       list.push([keys ? 'HOOK DOWN - PRESS H' : 'HOOK DOWN', AMBER, true]);
     }
     if (p.fuel <= 0) list.push(['FLAMEOUT - GLIDE', RED]);
-    else if (p.fuel < 25) list.push(['BINGO FUEL', AMBER]);
+    else if (p.fuel < 25) list.push([g.tanker ? 'BINGO FUEL - FIND THE TANKER' : 'BINGO FUEL', AMBER]);
     if (p.hp < 35) list.push(['DAMAGE CRITICAL', RED]);
     if (g.outOfBounds) list.push(['LEAVING COMBAT AREA', AMBER]);
     return list;
@@ -230,16 +267,19 @@ export function createHud(canvas) {
     ctx.clearRect(0, 0, W, H);
     const p = g.plane, att = attitude(p);
     messageT -= dt;
+    callT -= dt;
     if (g.cam || g.phase === 'ejected') {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, W, H * 0.09);
       ctx.fillRect(0, H * 0.91, W, H * 0.09);
       if (g.cam) text('KILL CAM  -  FIRE TO SKIP', W / 2, H * 0.955, 13, '#fff');
       if (messageT > 0) text(message, W / 2, H * 0.8, 17, '#fff');
+      if (callT > 0) text(call, W / 2, H * 0.74, 13, callColor);
       return;
     }
     targeting(g, camera);
     strike(g, camera);
+    friends(g, camera);
     if (view === 0) { cockpit(att); gearLamps(p); }
 
     const compact = H < 500;
@@ -282,6 +322,9 @@ export function createHud(canvas) {
       text(rotate ? 'ROTATE - PULL UP' : `ROTATE AT ${Math.round(FLIGHT.rotateSpeed * 1.94)} kt`, W / 2, H * 0.3, 15, rotate ? AMBER : '#fff');
     }
 
+    if (wingUp(g)) text(`${CALLSIGN}: ${ORDERS[g.wing.order]}${g.wing.hp < 60 ? '  (HIT)' : ''}`, 12, g.kit.towed ? 116 : 100, 11, BLUE, 'left');
+    if (callT > 0) text(call, W / 2, H * 0.57, 13, callColor);
+
     meatball(g);
     radar(g, att);
 
@@ -297,8 +340,9 @@ export function createHud(canvas) {
   return {
     draw, resize,
     say: (s) => { message = s; messageT = 2.5; },
+    radio: (s, hostile) => { call = s; callT = 3.5; callColor = hostile ? '#ff8a80' : BLUE; },
     hit: () => { hitT = 0.3; },
     clear: () => ctx.clearRect(0, 0, W, H),
-    reset: () => { messageT = 0; hitT = 0; },
+    reset: () => { messageT = 0; hitT = 0; callT = 0; },
   };
 }

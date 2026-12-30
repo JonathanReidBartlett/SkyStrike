@@ -7,13 +7,16 @@ import { createPlane, stepPlane, forwardOf, mach } from './flight.js';
 import { heightAt } from './terrain.js';
 import { breakSystems, FAILURES } from './damage.js';
 import { makeTarget, lineOfSight, impactPoint, blastDamage, BOMB_GRAVITY } from './ground.js';
+import { createWingman, stepWingman, damageWingman, wingUp, radio, CALLSIGN } from './wingman.js';
+import { createTanker, stepTanker, droguePos, PROBE } from './tanker.js';
+import { rivalDef, greeting, newRival, RIVAL } from './rival.js';
 
 const V = () => new THREE.Vector3();
 const rand = (a, b) => a + Math.random() * (b - a);
 const LOCK_TIME = 2.4;
 const angleBetween = (a, b) => Math.acos(Math.min(1, Math.max(-1, a.dot(b))));
 
-export function createGame(n, loadout = defaultLoadout()) {
+export function createGame(n, loadout = defaultLoadout(), opts = {}) {
   const round = getRound(n);
   setTheme(round.theme);
   setPads((round.ground ?? []).map(([, x, z]) => [x, z]));
@@ -22,14 +25,25 @@ export function createGame(n, loadout = defaultLoadout()) {
   plane.tanks = kit.tanks;
   plane.ext = kit.extraFuel;
   plane.perf = 1 - 0.12 * Math.min(1, kit.load / (CAPACITY + 3)); // heavier jets are slower
+  if (round.dryTanks) { plane.fuel = round.fuel; plane.ext = 0; }
+  const tanker = round.tanker ? createTanker() : null;
+  if (round.airstart) { // already airborne, a little way behind the basket
+    plane.quat.copy(tanker.quat);
+    plane.pos.copy(droguePos(tanker)).addScaledVector(tanker.dir, -230).sub(PROBE.clone().applyQuaternion(plane.quat));
+    Object.assign(plane, { onGround: false, cat: null, gear: false, gearPos: 0, speed: tanker.speed + 8 });
+  }
+  const queue = [...round.enemies];
+  if (round.rival) queue.splice(1, 0, 'rival');
   const weapons = [...kit.weapons], ammo = { ...kit.ammo };
   if (round.ground) { weapons.push('bomb'); ammo.bomb = WEAPONS.bomb.ammo; } // issued for strike missions
   return {
+    wing: round.wingman ? createWingman() : null, tanker, contact: false, taken: 0, bounceT: 0,
+    rival: opts.rival ?? newRival(), rivalResult: null,
     ground: (round.ground ?? []).map((t, i) => makeTarget(t, i + 1)), bombs: [], bombCooldown: 0, repairT: 0,
     round, weather: WEATHER[round.weather], plane, kit, towed: kit.towed, shield: kit.shield, sinceHit: 99,
     weapons, ammo, ammoStart: { ...ammo }, weapon: round.ground ? weapons.length - 1 : kit.selected, flares: kit.flares,
-    enemies: [], wrecks: [], dropped: [], queue: [...round.enemies], shots: [], missiles: [], decoys: [], events: [],
-    phase: 'takeoff', reason: '', time: 0, airTime: 0, maxAlt: 0, score: 0, kills: 0,
+    enemies: [], wrecks: [], dropped: [], queue, shots: [], missiles: [], decoys: [], events: [],
+    phase: round.airstart ? 'objective' : 'takeoff', reason: '', time: 0, airTime: 0, maxAlt: 0, score: 0, kills: 0,
     target: null, lockTime: 0, locked: false, laserHeat: 0, overheated: false, laserOn: false,
     gunCooldown: 0, flareCooldown: 0, spawnTimer: 2, nextId: 1,
     atSea: round.from === 'carrier' || round.to === 'carrier', wire: 0, diverted: false, resetT: 0,
@@ -61,7 +75,7 @@ export function cycleTarget(g) {
 }
 
 function spawn(g) {
-  const type = g.queue.shift(), def = ENEMIES[type], p = g.plane;
+  const type = g.queue.shift(), def = type === 'rival' ? rivalDef(g.rival.level) : ENEMIES[type], p = g.plane;
   const ahead = forwardOf(p.quat);
   const base = Math.atan2(ahead.x, ahead.z) + rand(-1.1, 1.1);
   const d = rand(3200, 4800);
@@ -71,17 +85,29 @@ function spawn(g) {
     id: g.nextId++, type, def, pos, hp: def.hp, dir: p.pos.clone().sub(pos).normalize(),
     missiles: def.missiles, gunCd: 2, missileCd: rand(5, 9), lockT: 0, evade: 0, jink: V(), dead: false,
   };
+  if (type === 'rival') {
+    const [voice, text] = greeting(g.rival);
+    radio(g, voice, text, RIVAL);
+  } else emit(g, 'message', { text: `${def.name} INBOUND` });
+  if (g.wing && !g.wing.down && type !== 'rival' && e.id % 3 === 0) { e.foe = 'wing'; e.foeT = 25; } // some go for your wingman
   g.enemies.push(e);
-  emit(g, 'message', { text: `${def.name} INBOUND` });
 }
 
-function damageEnemy(g, e, amount) {
+function damageEnemy(g, e, amount, by) {
   if (e.dead) return;
   e.hp -= amount;
+  if (by === 'wing' && Math.random() < 0.3) { e.foe = 'wing'; e.foeT = 8; }
   if (e.hp <= 0) {
     e.dead = true;
-    g.kills++;
-    g.score += e.def.score;
+    if (by === 'wing') { // his kills are worth half to you
+      g.wing.kills++;
+      g.score += Math.round(e.def.score / 2);
+      radio(g, 'splash', 'SPLASH ONE');
+    } else {
+      g.kills++;
+      g.score += e.def.score;
+    }
+    if (e.type === 'rival') { g.rivalResult = 'downed'; radio(g, 'hitme', 'IMPOSSIBLE!', RIVAL); }
     emit(g, 'explosion', { pos: e.pos.clone(), big: e.type === 'boss' });
     g.wrecks.push({
       pos: e.pos.clone(), vel: e.dir.clone().multiplyScalar(e.def.speed * 0.7), def: e.def, age: 0,
@@ -204,7 +230,7 @@ function updateCam(g, dt) {
 
 function wantsCam(g, m) {
   const t = m.target;
-  if (!g.killcam || g.cam || m.stats.count || !t || t.dead || g.time - g.lastCam < 8) return false;
+  if (!g.killcam || g.cam || m.by || m.stats.count || !t || t.dead || g.time - g.lastCam < 8) return false;
   const fooled = t.def.flares && !m.stats.flareproof && m.roll < t.def.flares;
   if (fooled || m.stats.damage < t.hp) return false;
   if (g.missiles.some((x) => x.hostile && !x.decoy && !x.jammed)) return false; // don't look away from danger
@@ -362,7 +388,9 @@ function updateDefences(g, dt) {
 
 function updateEnemy(g, e, dt) {
   const p = g.plane, def = e.def;
-  const to = p.pos.clone().sub(e.pos);
+  const onWing = e.foe === 'wing' && wingUp(g) && (e.foeT -= dt) > 0;
+  const prey = onWing ? g.wing.pos : p.pos;
+  const to = prey.clone().sub(e.pos);
   const dist = to.length();
   const toN = to.clone().normalize();
   e.evade -= dt; e.gunCd -= dt; e.missileCd -= dt;
@@ -380,6 +408,8 @@ function updateEnemy(g, e, dt) {
       want = e.jink.clone().addScaledVector(toN, -0.4);
     } else e.jink.set(0, 0, 0);
   }
+  if (e.type === 'rival' && !e.fleeing && e.hp < def.hp * 0.35) { e.fleeing = true; radio(g, 'flee', 'NOT TODAY.', RIVAL); }
+  if (e.fleeing) want.copy(toN).negate().setY(0.2);
   if (p.onGround) want.set(e.dir.z, 0, -e.dir.x);
   const floor = heightAt(e.pos.x, e.pos.z) + 300;
   if (e.pos.y < floor) want.y = 1;
@@ -387,22 +417,32 @@ function updateEnemy(g, e, dt) {
   want.normalize();
   const ang = angleBetween(e.dir, want);
   if (ang > 1e-3) e.dir.lerp(want, Math.min(1, (def.turn * dt) / ang)).normalize();
-  const speed = dist > 2500 ? def.speed * 1.35 : def.speed;
+  const speed = e.fleeing ? def.speed * 1.15 : dist > 2500 ? def.speed * 1.35 : def.speed;
   e.pos.addScaledVector(e.dir, speed * dt);
   e.pos.y = Math.max(e.pos.y, heightAt(e.pos.x, e.pos.z) + 80);
 
+  if (e.fleeing) {
+    e.lockT = 0;
+    if (dist > 5500) {
+      e.dead = true;
+      g.rivalResult = 'escaped';
+      radio(g, 'gone', 'UNTIL NEXT TIME, PILOT.', RIVAL);
+    }
+    return;
+  }
   if (p.onGround) { e.lockT = 0; return; }
   const aim = angleBetween(e.dir, toN);
   if (dist < 1400 && aim < 0.18 && e.gunCd <= 0) {
-    e.gunCd = e.type === 'ace' || e.type === 'boss' ? 0.11 : e.type === 'drone' ? 0.35 : 0.2;
+    e.gunCd = e.type === 'ace' || e.type === 'boss' || e.type === 'rival' ? 0.11 : e.type === 'drone' ? 0.35 : 0.2;
     const spread = 0.025;
-    const lead = forwardOf(p.quat).multiplyScalar(p.speed * (dist / 1000) * 0.55).add(to).normalize();
+    const vel = onWing ? g.wing.dir.clone().multiplyScalar(g.wing.speed) : forwardOf(p.quat).multiplyScalar(p.speed);
+    const lead = vel.multiplyScalar((dist / 1000) * 0.55).add(to).normalize();
     const dir = lead.add(V().set(rand(-spread, spread), rand(-spread, spread), rand(-spread, spread))).normalize();
     g.shots.push({ pos: e.pos.clone(), vel: dir.multiplyScalar(1000), life: 1.7, hostile: true, damage: def.gunDamage });
   }
   const incoming = g.missiles.filter((m) => m.hostile).length;
   // An enemy has to hold its lock before it can fire, which gives the player time to break it.
-  if (e.missiles > 0 && e.missileCd <= 0 && dist > 700 && dist < 4500 && aim < 0.5 && incoming < 2) {
+  if (!onWing && e.missiles > 0 && e.missileCd <= 0 && dist > 700 && dist < 4500 && aim < 0.5 && incoming < 2) {
     e.lockT += dt;
     if (e.lockT >= LOCK_TIME * (g.kit.ecm ? 2 : 1)) {
       e.lockT = 0;
@@ -446,13 +486,14 @@ function updateProjectiles(g, dt) {
     s.life -= dt;
     if (s.hostile) {
       if (segmentHits(prev, s.pos, p.pos, 9)) { damagePlayer(g, s.damage, 'Shot down by cannon fire'); s.life = 0; }
+      else if (wingUp(g) && segmentHits(prev, s.pos, g.wing.pos, 10)) { damageWingman(g, s.damage); s.life = 0; }
     } else {
       for (const t of g.ground) {
         if (!t.dead && segmentHits(prev, s.pos, V().set(t.pos.x, t.pos.y + 6, t.pos.z), t.def.radius)) { damageGround(g, t, s.damage); emit(g, 'spark', { pos: s.pos.clone() }); s.life = 0; break; }
       }
       if (s.life > 0 && s.pos.y < heightAt(s.pos.x, s.pos.z)) { s.life = 0; emit(g, 'spark', { pos: s.pos.clone() }); }
       for (const e of g.enemies) {
-        if (!e.dead && segmentHits(prev, s.pos, e.pos, s.radius * e.def.size)) { damageEnemy(g, e, s.damage); emit(g, 'spark', { pos: e.pos.clone() }); s.life = 0; break; }
+        if (!e.dead && segmentHits(prev, s.pos, e.pos, s.radius * e.def.size)) { damageEnemy(g, e, s.damage, s.by); emit(g, 'spark', { pos: e.pos.clone() }); s.life = 0; break; }
       }
     }
   }
@@ -489,7 +530,7 @@ function updateProjectiles(g, dt) {
       for (const e of g.enemies) {
         if (e.dead || !segmentHits(prev, m.pos, e.pos, 25 * e.def.size)) continue;
         if (e.def.flares && !m.stats.flareproof && m.roll < e.def.flares) { emit(g, 'message', { text: `${e.def.name} USED FLARES` }); m.life = 0; }
-        else { damageEnemy(g, e, m.stats.damage); emit(g, 'explosion', { pos: m.pos.clone() }); m.life = 0; }
+        else { damageEnemy(g, e, m.stats.damage, m.by); emit(g, 'explosion', { pos: m.pos.clone() }); m.life = 0; }
         break;
       }
     }
@@ -531,6 +572,8 @@ export function toggleHook(g) {
 export function objectiveText(g) {
   if (g.phase === 'takeoff') return g.plane.cat ? 'CATAPULT: full throttle to launch' : 'TAKE OFF: full throttle, then pull up';
   if (g.phase === 'return') return g.round.to === 'carrier' ? 'RETURN TO THE CARRIER: gear and hook down' : 'RETURN TO BASE AND LAND';
+  if (g.round.dryTanks && g.phase === 'objective' && g.taken < 20 && g.airTime <= 150 && !g.enemies.length) return 'REFUEL AT THE TANKER (PROBE: V)';
+  if (g.round.goal?.refuel) return `REFUEL: ${Math.floor(g.taken)} / ${g.round.goal.refuel}%`;
   if (g.round.goal) {
     return g.maxAlt < g.round.goal.alt ? `CLIMB TO ${g.round.goal.alt} m` : `STAY AIRBORNE ${Math.max(0, Math.ceil(g.round.goal.time - g.airTime))} s`;
   }
@@ -581,11 +624,17 @@ export function stepGame(g, input, dt) {
     if (p.pos.y > 25 && p.gear && p.speed > 160 && !p.fail.gear) { p.gear = false; emit(g, 'message', { text: 'GEAR AUTO-RETRACTED' }); }
   }
 
+  stepTanker(g, input, dt);
+  if (g.wing && !g.dying) stepWingman(g, dt, launch);
+
   if (g.phase === 'objective') {
-    if (g.round.goal) {
+    if (g.round.goal?.refuel) {
+      if (g.taken >= g.round.goal.refuel) { g.phase = 'won'; g.score += 300; return; }
+    } else if (g.round.goal) {
       if (g.maxAlt >= g.round.goal.alt && g.airTime >= g.round.goal.time) g.phase = 'return';
     } else {
-      g.spawnTimer -= dt;
+      // With dry tanks the bandits hold off until you've had a chance to refuel.
+      if (!g.round.dryTanks || g.taken >= 20 || g.airTime > 150) g.spawnTimer -= dt;
       if (g.queue.length && g.enemies.length < 3 && g.spawnTimer <= 0 && (p.pos.y > FLIGHT.gearHeight + 250 || g.airTime > 45)) {
         spawn(g);
         g.spawnTimer = g.enemies.length < 2 ? 5 : 12;

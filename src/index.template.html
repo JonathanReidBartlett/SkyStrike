@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0b1020">
 <title>Sky Strike</title>
-<meta name="claude:search" content="Sky Strike is a 3D jet fighter combat game played in the browser. Take off, dogfight with cannon, missiles and lasers, manage fuel and weather, and land across ten rounds. Cockpit and outside views with radar; a flight combat arcade sim.">
+<meta name="claude:search" content="Sky Strike is a 3D jet fighter combat game played in the browser. Take off, dogfight with cannon, missiles and lasers, manage fuel and weather, and fly from runways and carrier decks across thirteen rounds. Cockpit and outside views with radar; a flight combat arcade sim.">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   [hidden] { display: none !important; }
@@ -58,6 +58,8 @@
   #controls button[data-action=view] { right: 64px; }
   #controls button[data-action=gear] { right: 120px; }
   #controls button#autobtn { right: 176px; top: 8px; width: 62px; height: 48px; border-radius: 12px; border-color: #6fc3ff; }
+  #arm { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; flex-shrink: 0; }
+  #sharetext { user-select: text; -webkit-user-select: text; font-size: 14px; }
   #context { position: fixed; left: max(10px, env(safe-area-inset-left)); top: 126px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 45vw; }
   #controls #context button { position: static; width: auto; min-width: 56px; height: 34px; border-radius: 9px; padding: 0 10px; }
   #controls #context button#ejectbtn { background: rgba(190,30,20,.85); border-color: #ffb4a8; }
@@ -85,6 +87,8 @@
   <button class="top" data-action="gear">GEAR</button>
   <button id="autobtn" data-action="auto" hidden>AUTO LAND</button>
   <div id="context">
+    <button id="wingbtn" data-action="wingman" hidden>WINGMAN</button>
+    <button id="probebtn" data-action="probe" hidden>PROBE</button>
     <button id="hookbtn" data-action="hook" hidden>HOOK</button>
     <button id="ejectbtn" data-action="eject" hidden>EJECT</button>
   </div>
@@ -97,22 +101,25 @@
   <div id="rounds"></div>
   <small>Practice (always open)</small>
   <div id="drills" class="row"></div>
+  <div class="row"><button id="daily" class="primary">Daily challenge</button><small id="dailyinfo"></small></div>
   <div class="row">
     <button id="sound">Sound: on</button>
     <label><input type="checkbox" id="invert"> Invert pitch (push up to climb)</label>
     <label><input type="checkbox" id="killcam"> Kill cam</label>
   </div>
   <small><b>Touch:</b> left stick flies (pull down to climb), right slider is throttle, top of the slider is afterburner. Turn your phone sideways.<br>
-  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, R drop tanks, C view, G gear, B brake, L auto-land, H tailhook, E (twice) eject, P pause.<br><b>Carrier:</b> full throttle to launch. To land: gear and hook down, keep the orange ball level with the green bar, and stay on power until you stop.</small>
+  <b>Keys:</b> arrows fly, W/S throttle, Space fire, Q weapon, T target, X flares, R drop tanks, C view, G gear, B brake, L auto-land, H tailhook, F wingman orders, V refuelling probe, E (twice) eject, P pause.<br><b>Carrier:</b> full throttle to launch. To land: gear and hook down, keep the orange ball level with the green bar, and stay on power until you stop.<br><b>Refuelling:</b> probe out, match the tanker's speed, and fly into the basket. It draws you in when you are close.</small>
 </section>
 <section id="briefing" class="screen" hidden>
   <h2 id="btitle"></h2>
   <p id="btext"></p>
   <small id="binfo"></small>
+  <div id="arm">
   <h3>Arm your jet</h3>
   <div id="weight"><div id="weightfill"></div><span id="weighttext"></span></div>
   <small>Heavier loads accelerate and turn worse (up to 12%). Ammo is restocked free every sortie.</small>
   <div id="loadout" class="cards"></div>
+  </div>
   <div class="row sticky"><button id="back">Back</button><button id="bstore">Store</button><button id="fly" class="primary">Take off</button></div>
 </section>
 <section id="store" class="screen" hidden>
@@ -124,14 +131,15 @@
 </section>
 <section id="pausemenu" class="screen" hidden>
   <h2>PAUSED</h2>
-  <small>Arrows fly &middot; W/S throttle &middot; Space fire &middot; Q weapon &middot; T target<br><b>X flares &middot; R drop tanks</b> &middot; G gear &middot; B brake &middot; C view</small>
+  <small>Arrows fly &middot; W/S throttle &middot; Space fire &middot; Q weapon &middot; T target<br><b>X flares &middot; R drop tanks</b> &middot; G gear &middot; B brake &middot; C view &middot; L auto-land<br>H hook &middot; F wingman &middot; V probe &middot; E eject</small>
   <div class="row"><button id="resume" class="primary">Resume</button><button id="restart">Restart</button><button id="quit">Menu</button></div>
 </section>
 <section id="result" class="screen" hidden>
   <h2 id="rtitle"></h2>
   <p id="rtext"></p>
+  <p id="sharetext" hidden></p>
   <table id="pay"></table>
-  <div class="row"><button id="home">Menu</button><button id="rstore">Store</button><button id="retry">Fly again</button><button id="next" class="primary">Next round</button></div>
+  <div class="row"><button id="home">Menu</button><button id="rstore">Store</button><button id="retry">Fly again</button><button id="share" hidden>Copy result</button><button id="next" class="primary">Next round</button></div>
 </section>
 <script>/*__BUNDLE__*/</script>
 </body>

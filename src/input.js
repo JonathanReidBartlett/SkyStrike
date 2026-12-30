@@ -46,7 +46,7 @@ export function createInput(onAction, settings) {
     }
   }
 
-  const actions = { KeyQ: 'weapon', KeyT: 'target', KeyC: 'view', KeyX: 'flare', KeyG: 'gear', KeyL: 'auto', KeyP: 'pause', KeyR: 'tanks', KeyE: 'eject', KeyH: 'hook', Escape: 'pause' };
+  const actions = { KeyQ: 'weapon', KeyT: 'target', KeyC: 'view', KeyX: 'flare', KeyG: 'gear', KeyL: 'auto', KeyP: 'pause', KeyR: 'tanks', KeyE: 'eject', KeyH: 'hook', KeyF: 'wingman', KeyV: 'probe', Escape: 'pause' };
   addEventListener('keydown', (e) => {
     if (e.target.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter')) e.target.blur();
     if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();

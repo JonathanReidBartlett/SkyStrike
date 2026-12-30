@@ -100,14 +100,22 @@ export const salvage = (g) => Math.round(g.score / 20);
 
 export const parTime = (round) => (round.goal ? 150 : 90 + 45 * round.enemies.length + 30 * (round.ground?.length ?? 0));
 
+/** The daily challenge score: fighting, then speed and catching a wire. */
+export function dailyScore(g) {
+  const speed = Math.max(0, parTime(g.round) - Math.round(g.airTime)) * 10;
+  return g.score + speed + (g.wire && !g.diverted ? g.wire === 3 ? 500 : 300 : 0);
+}
+
 /** Coins for a won sortie, as [label, coins] lines. Replays pay half. */
 export function rewards(g, firstClear) {
   const lines = [['Mission complete', 100 + 30 * (g.round.drill ? 1 : Math.min(g.round.n, 15))]];
   if (g.wire && !g.diverted) lines.push([`Caught the ${g.wire} wire`, [60, 100, 150, 100][g.wire - 1]]);
   if (g.kills) lines.push([`Kills (${g.kills})`, Math.round(g.score / 10)]);
+  if (g.wing?.joined && !g.wing.down) lines.push(['Wingman came home', 60]);
+  if (g.rivalResult === 'downed') lines.push(['Bounty on JACKAL', 400]);
   const par = parTime(g.round), t = Math.round(g.airTime);
   lines.push([`Flight time ${t} s (target ${par} s)`, Math.max(0, Math.round((par - t) * 1.5))]);
-  lines.push([`Fuel saved ${Math.round(g.plane.fuel)}%`, Math.round(Math.min(100, g.plane.fuel) * 1.2)]);
+  lines.push([`Fuel saved ${Math.round(Math.min(100, g.plane.fuel))}%`, Math.round(Math.min(100, g.plane.fuel) * 1.2)]);
   if (g.round.enemies.length || g.ground.length) {
     const limited = g.weapons.filter((k) => k !== 'bomb' && Number.isFinite(WEAPONS[k].ammo ?? Infinity));
     const left = limited.reduce((s, k) => s + g.ammo[k] / g.ammoStart[k], 0) / (limited.length || 1);

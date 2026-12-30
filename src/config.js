@@ -47,17 +47,19 @@ const ROUNDS = [
   R('First Solo', 'Take off, climb to 800 m, stay airborne for 30 seconds, then land.', { goal: { alt: 800, time: 30 } }),
   R('Target Practice', 'One lightly armed drone. Shoot it down and bring the jet home.', { enemies: ['drone'], theme: 'desert' }),
   R('First Contact', 'A hostile fighter with guns and one missile.', { enemies: ['fighter'], theme: 'islands', from: 'carrier', to: 'carrier' }),
-  R('Crosswind', 'Two hostiles with missiles. Watch the warning and drop flares.', { enemies: ['fighter', 'striker'], weather: 'breezy', theme: 'arctic' }),
+  R('Crosswind', 'Two hostiles with missiles. Watch the warning and drop flares.', { enemies: ['fighter', 'striker'], weather: 'breezy', theme: 'arctic', wingman: true }),
   R('Hammer Down', 'Strike mission. Destroy the radar station and both fuel depots. Select bombs with Q and put the pipper on the target.',
     { enemies: ['fighter'], theme: 'mesa', ground: [['radar', 2600, -7200], ['depot', 3100, -7700], ['depot', 2900, -8100], ['aaa', 2400, -7600]] }),
-  R('Into the Murk', 'Three bandits in haze. Trust the radar.', { enemies: ['fighter', 'fighter', 'striker'], weather: 'fog', fuel: 90, theme: 'fjord', from: 'carrier' }),
-  R('Last Light', 'Dusk intercept against a strike flight.', { enemies: ['fighter', 'striker', 'striker'], weather: 'dusk', fuel: 80, theme: 'mesa' }),
+  R('Into the Murk', 'Three bandits in haze. Trust the radar.', { enemies: ['fighter', 'fighter', 'striker'], weather: 'fog', fuel: 90, theme: 'fjord', from: 'carrier', wingman: true }),
+  R('Last Light', 'Dusk intercept against a strike flight.', { enemies: ['fighter', 'striker', 'striker'], weather: 'dusk', fuel: 80, theme: 'mesa', wingman: true, rival: true }),
+  R('Long Haul', 'Your drop tanks are empty and fuel is short. Find the tanker, put the probe out with V and fly it into the basket.',
+    { enemies: ['fighter', 'striker'], theme: 'desert', fuel: 32, dryTanks: true, tanker: true, wingman: true }),
   R('SAM Alley', 'Two missile sites guard a command bunker. Stay low and put hills between you and their radar.',
-    { enemies: ['striker'], theme: 'autumn', ground: [['bunker', 3400, -8600], ['radar', 3900, -8200], ['sam', 2400, -8000], ['sam', 4600, -9200], ['aaa', 3200, -8300]] }),
-  R('Night Watch', 'Night fight with less fuel.', { enemies: ['fighter', 'striker', 'striker', 'drone'], weather: 'night', fuel: 75, theme: 'ocean', from: 'carrier', to: 'carrier' }),
-  R('Ace in the Rain', 'An ace leads this flight.', { enemies: ['striker', 'fighter', 'ace', 'fighter'], weather: 'rain', fuel: 70, theme: 'islands', to: 'carrier' }),
-  R('Thunderhead', 'Heavy turbulence, two aces, limited fuel.', { enemies: ['striker', 'ace', 'striker', 'ace', 'fighter'], weather: 'storm', fuel: 65, theme: 'volcanic' }),
-  R('The Warlord', 'A heavy gunship and its escorts. Finish it.', { enemies: ['ace', 'striker', 'boss', 'ace'], weather: 'storm', fuel: 75, theme: 'fjord', from: 'carrier', to: 'carrier' }),
+    { enemies: ['striker'], theme: 'autumn', wingman: true, ground: [['bunker', 3400, -8600], ['radar', 3900, -8200], ['sam', 2400, -8000], ['sam', 4600, -9200], ['aaa', 3200, -8300]] }),
+  R('Night Watch', 'Night fight with less fuel.', { enemies: ['fighter', 'striker', 'striker', 'drone'], weather: 'night', fuel: 75, theme: 'ocean', from: 'carrier', to: 'carrier', wingman: true }),
+  R('Ace in the Rain', 'An ace leads this flight.', { enemies: ['striker', 'fighter', 'ace', 'fighter'], weather: 'rain', fuel: 70, theme: 'islands', to: 'carrier', wingman: true, rival: true }),
+  R('Thunderhead', 'Heavy turbulence, two aces, limited fuel.', { enemies: ['striker', 'ace', 'striker', 'ace', 'fighter'], weather: 'storm', fuel: 65, theme: 'volcanic', wingman: true, rival: true, tanker: true }),
+  R('The Warlord', 'A heavy gunship and its escorts. Finish it.', { enemies: ['ace', 'striker', 'boss', 'ace'], weather: 'storm', fuel: 75, theme: 'fjord', from: 'carrier', to: 'carrier', wingman: true, rival: true, tanker: true }),
 ];
 
 /** Practice sorties that are always open. */
@@ -68,11 +70,31 @@ export const DRILLS = {
     { drill: true, theme: 'mesa', label: 'Strike range', ground: [['depot', 2400, -6900], ['radar', 2900, -7600], ['aaa', 2500, -7800], ['sam', 4200, -8600]] }),
   nq: R('Night Traps', 'The same pattern at night with a moving deck.',
     { drill: true, goal: { alt: 250, time: 8 }, theme: 'ocean', weather: 'night', from: 'carrier', to: 'carrier', label: 'Night traps' }),
+  tank: R('Tanker Practice', 'You start behind the tanker. Probe out with V, ease up to its speed and fly into the basket. Take on 25% fuel.',
+    { drill: true, goal: { refuel: 25 }, tanker: true, airstart: true, fuel: 40, theme: 'valley', label: 'Tanker practice' }),
 };
+
+// The daily challenge is built from the date, so everyone gets the same setup that day.
+export function dailyRound(date) {
+  let s = [...date].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7);
+  const rnd = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  for (let i = 0; i < 4; i++) rnd();
+  const strike = rnd() < 0.3;
+  const theme = strike ? pick(['mesa', 'desert', 'autumn']) : pick(['valley', 'desert', 'islands', 'arctic', 'autumn', 'city', 'volcanic', 'mesa', 'fjord', 'ocean']);
+  const sea = () => (theme === 'ocean' ? 'carrier' : theme === 'islands' || theme === 'fjord' ? pick(['land', 'carrier']) : 'land');
+  const enemies = Array.from({ length: strike ? 1 : 3 + Math.floor(rnd() * 2) }, () => pick(['drone', 'fighter', 'fighter', 'striker', 'striker', 'ace']));
+  return R(`Daily Challenge ${date}`, "Today's mission: same setup for everyone, standard loadout. Score as high as you can.", {
+    enemies, theme, from: sea(), to: sea(), weather: pick(['clear', 'breezy', 'fog', 'dusk', 'night', 'rain']), fuel: 70 + Math.floor(rnd() * 5) * 5,
+    wingman: rnd() < 0.5, drill: true, daily: date,
+    ...(strike && { ground: [['radar', 2600, -7200], ['depot', 3100, -7700], ['depot', 2900, -8100], ['aaa', 2400, -7600]] }),
+  });
+}
 
 // Rounds past 10 are generated: more and nastier enemies, rotating weather.
 export function getRound(n) {
   if (DRILLS[n]) return { n, ...DRILLS[n] };
+  if (String(n).startsWith('daily:')) return { n, ...dailyRound(n.slice(6)) };
   if (n <= ROUNDS.length) return { n, ...ROUNDS[n - 1] };
   const extra = n - ROUNDS.length;
   const enemies = [];
@@ -81,6 +103,6 @@ export function getRound(n) {
   const weather = ['night', 'rain', 'storm', 'fog'][extra % 4];
   const theme = ['valley', 'desert', 'islands', 'arctic', 'autumn', 'city', 'volcanic', 'mesa'][extra % 8];
   const sea = theme === 'islands';
-  return { n, theme, from: sea ? 'carrier' : 'land', to: sea ? 'carrier' : 'land', name: `Endless ${extra}`, brief: 'Survive. It only gets harder.', enemies, weather, fuel: Math.max(55, 75 - extra) };
+  return { n, theme, from: sea ? 'carrier' : 'land', to: sea ? 'carrier' : 'land', name: `Endless ${extra}`, brief: 'Survive. It only gets harder.', wingman: true, tanker: extra % 3 === 0, rival: extra % 2 === 0, enemies, weather, fuel: Math.max(55, 75 - extra) };
 }
 export const CAMPAIGN_LENGTH = ROUNDS.length;
