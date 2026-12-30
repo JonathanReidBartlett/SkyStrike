@@ -7,6 +7,7 @@ import { impactPoint } from './ground.js';
 import { FAILURES } from './damage.js';
 import { LANDING, CARRIER, toLanding, deckY } from './bases.js';
 import { wingUp, ORDERS, CALLSIGN } from './wingman.js';
+import { createCockpit, dashLayout } from './cockpit.js';
 import { droguePos, probePos, fuelCap } from './tanker.js';
 
 const GREEN = '#53ff9a', AMBER = '#ffc247', RED = '#ff5148', BLUE = '#6fc3ff';
@@ -16,6 +17,8 @@ export function createHud(canvas) {
   const ctx = canvas.getContext('2d');
   let keys = false, W = 0, H = 0, message = '', messageT = 0, hitT = 0, call = '', callT = 0, callColor = BLUE;
 
+  const cockpit = createCockpit(ctx);
+  let floor = 0; // where the dash starts; text stays above it
   function resize(w, h) {
     const r = Math.min(window.devicePixelRatio, 2);
     W = w; H = h;
@@ -49,45 +52,14 @@ export function createHud(canvas) {
     return { x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * H, behind, cx, cy };
   }
 
-  function cockpit(att) {
-    ctx.fillStyle = '#12161d';
-    ctx.strokeStyle = '#2c333f';
-    ctx.lineWidth = 3;
-    const poly = (pts) => {
-      ctx.beginPath();
-      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)));
-      ctx.closePath(); ctx.fill(); ctx.stroke();
-    };
-    // glare shield and canopy rails
-    poly([[0, 1], [0, 0.9], [0.22, 0.82], [0.36, 0.79], [0.64, 0.79], [0.78, 0.82], [1, 0.9], [1, 1]]);
-    poly([[0, 0], [0.09, 0], [0.025, 0.45], [0, 0.6]]);
-    poly([[1, 0], [0.91, 0], [0.975, 0.45], [1, 0.6]]);
-    // attitude indicator
-    const x = W / 2, y = W < 620 ? H * 0.66 : H * 0.895, r = Math.min(H * 0.09, 40);
-    ctx.save();
-    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
-    ctx.translate(x, y); ctx.rotate(-att.bank);
-    const off = att.pitch * r * 1.6;
-    ctx.fillStyle = '#3b79c4'; ctx.fillRect(-r * 3, -r * 3 + off, r * 6, r * 3);
-    ctx.fillStyle = '#7a5530'; ctx.fillRect(-r * 3, off, r * 6, r * 3);
-    ctx.restore();
-    line([[x - r * 0.6, y], [x - r * 0.2, y], [x, y + 5], [x + r * 0.2, y], [x + r * 0.6, y]], AMBER, 3);
-    circle(x, y, r, '#8c96a5', 3);
+  /** Where the radar sits when it isn't inside the cockpit's left display. */
+  function radarSpot() {
+    const tall = W < 620, R = tall ? 52 : Math.min(64, H * 0.16);
+    return [tall ? W - R - 12 : W / 2 - Math.min(150, W * 0.19), tall ? 66 + R : H - R - 10, R];
   }
 
-  // Three gear lamps: green when down and locked, amber while travelling.
-  function gearLamps(p) {
-    const x = W < 620 ? W / 2 + 70 : W / 2 + Math.min(70, W * 0.09), y = W < 620 ? H * 0.66 : H * 0.9;
-    const color = p.gearPos >= 1 ? GREEN : p.gearPos > 0 ? AMBER : '#333b46';
-    for (const [dx, dy] of [[9, -7], [0, 7], [18, 7]]) {
-      ctx.fillStyle = color;
-      ctx.beginPath(); ctx.arc(x + dx, y + dy, 5, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-
-  function radar(g, att) {
-    const tall = W < 620, R = tall ? 52 : Math.min(64, H * 0.16), range = 8000;
-    const x = tall ? W - R - 12 : W / 2 - Math.min(150, W * 0.19), y = tall ? 66 + R : H - R - 10;
+  function radar(g, att, x, y, R) {
+    const range = 8000;
     ctx.fillStyle = 'rgba(4,20,12,.82)';
     ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2); ctx.fill();
     circle(x, y, R); circle(x, y, R / 2, 'rgba(83,255,154,.35)', 1);
@@ -143,7 +115,7 @@ export function createHud(canvas) {
     const call = err < -1.2 ? 'POWER - YOU ARE LOW' : err > 1.4 ? 'YOU ARE HIGH'
       : Math.abs(off) > Math.max(16, d * 0.05) ? (off > 0 ? 'COME LEFT' : 'COME RIGHT')
       : p.speed > 130 ? 'FAST - EASE OFF' : p.speed < 92 ? 'SLOW - POWER' : 'ON GLIDESLOPE';
-    text(call, W / 2, H * 0.74, 14, call === 'ON GLIDESLOPE' ? GREEN : AMBER);
+    text(call, W / 2, Math.min(H * 0.74, floor - 13), 14, call === 'ON GLIDESLOPE' ? GREEN : AMBER);
   }
 
   /** Surface targets, and the bomb pipper showing where a release now would land. */
@@ -190,7 +162,7 @@ export function createHud(canvas) {
     if (d > 250) mark(g.tanker.pos, `TANKER ${(p.pos.distanceTo(g.tanker.pos) / 1000).toFixed(1)}`, BLUE);
     if (!p.probe || p.onGround) return;
     if (g.contact) {
-      text(`CONTACT - TAKING ON FUEL, ${Math.floor((100 * p.fuel) / fuelCap(g))}% FULL`, W / 2, H * 0.74, 14, GREEN);
+      text(`CONTACT - TAKING ON FUEL, ${Math.floor((100 * p.fuel) / fuelCap(g))}% FULL`, W / 2, Math.min(H * 0.74, floor - 14), 14, GREEN);
       return;
     }
     if (d > 2500) return;
@@ -200,9 +172,9 @@ export function createHud(canvas) {
     const f = forwardOf(p.quat), right = v.set(-f.z, 0, f.x).normalize().dot(gap), up = gap.y;
     const hint = [Math.abs(right) > 4 ? `${right > 0 ? 'RIGHT' : 'LEFT'} ${Math.abs(Math.round(right))}` : '',
       Math.abs(up) > 4 ? `${up > 0 ? 'UP' : 'DOWN'} ${Math.abs(Math.round(up))}` : ''].filter(Boolean).join('  ');
-    text(`BASKET ${Math.round(d)} m  ${hint}`, W / 2, H * 0.71, 13, BLUE);
+    text(`BASKET ${Math.round(d)} m  ${hint}`, W / 2, Math.min(H * 0.71, floor - 30), 13, BLUE);
     const fast = closure > (d < 200 ? 30 : 140), slow = closure < (d > 200 ? 0 : -8);
-    text(`CLOSING ${closure} kt${fast ? ' - SLOW DOWN' : slow ? ' - ADD POWER' : ''}`, W / 2, H * 0.76, 13, fast || slow ? AMBER : GREEN);
+    text(`CLOSING ${closure} kt${fast ? ' - SLOW DOWN' : slow ? ' - ADD POWER' : ''}`, W / 2, Math.min(H * 0.76, floor - 13), 13, fast || slow ? AMBER : GREEN);
   }
 
   function targeting(g, camera) {
@@ -280,17 +252,22 @@ export function createHud(canvas) {
     targeting(g, camera);
     strike(g, camera);
     friends(g, camera);
-    if (view === 0) { cockpit(att); gearLamps(p); }
+    const inside = view === 0;
+    const dashTop = inside ? dashLayout(W, H).top : H;
+    floor = Math.min(dashTop, H * 0.8);
+    const inDash = inside && W >= 620;
+    if (inside) cockpit.draw(g, att, W, H, (x, y, R) => radar(g, att, x, y, R));
 
     const compact = H < 500;
     const ly = H * 0.34;
-    text(`SPD ${Math.round(p.speed * 1.94)} kt`, W * 0.17, ly, compact ? 14 : 18);
+    const lx = Math.max(W * 0.17, 142); // clear of the buttons down the left edge
+    text(`SPD ${Math.round(p.speed * 1.94)} kt`, lx, ly, compact ? 14 : 18);
     text(`ALT ${Math.round(p.pos.y - FLIGHT.gearHeight)} m`, W * 0.79, ly, compact ? 14 : 18);
     text(`V/S ${Math.round(p.vspeed)}`, W * 0.79, ly + 20, 11);
     const pull = 1 + 6.5 * Math.abs(p.stick.pitch) * Math.min(1, Math.max(0, (p.speed - 80) / 150));
-    text(`M ${mach(p).toFixed(2)}`, W * 0.17, ly + 35, 11);
+    text(`M ${mach(p).toFixed(2)}`, lx, ly + 35, 11);
     if (!p.onGround) text(`G ${pull.toFixed(1)}`, W * 0.79, ly + 35, 11, pull > 6.5 ? AMBER : GREEN);
-    text(`THR ${p.throttle > 0.92 ? 'AB' : Math.round(p.throttle * 100) + '%'}`, W * 0.17, ly + 20, 11, p.throttle > 0.92 ? AMBER : GREEN);
+    text(`THR ${p.throttle > 0.92 ? 'AB' : Math.round(p.throttle * 100) + '%'}`, lx, ly + 20, 11, p.throttle > 0.92 ? AMBER : GREEN);
     const hdg = Math.round((att.heading * 180) / Math.PI + 360) % 360;
     const top = W < 620 ? 190 : 42;
     text(`HDG ${String(hdg).padStart(3, '0')}`, W / 2, top + 20, 13);
@@ -313,7 +290,7 @@ export function createHud(canvas) {
     const moving = p.gearPos > 0 && p.gearPos < 1;
     text(`FLARES ${g.flares}${extra.keys ? ' [X]' : ''}   GEAR ${moving ? 'MOVING' : p.gear ? 'DOWN' : 'UP'}`, 12, 68, 11, '#fff', 'left');
     text(`${g.round.drill ? 'DRILL' : `R${g.round.n}`}  SCORE ${g.score}  TIME ${Math.floor(g.airTime)}s`, 12, 84, 11, '#fff', 'left');
-    if (p.tanks && !p.onGround && p.ext <= 0) text(keys ? 'PRESS R TO DROP TANKS' : 'TAP TANKS TO DROP', W / 2, H * 0.74, 13, AMBER);
+    if (p.tanks && !p.onGround && p.ext <= 0) text(keys ? 'PRESS R TO DROP TANKS' : 'TAP TANKS TO DROP', W / 2, Math.min(H * 0.74, floor - 13), 13, AMBER);
     Object.keys(p.fail).forEach((k, i) => text(FAILURES[k], W - 12, 68 + i * 15 + (W < 620 ? 120 : 0), 11, AMBER, 'right'));
     if (g.kit.towed) text(`TOWED DECOY ${g.towed}`, 12, 100, 11, '#fff', 'left');
     if (p.cat === 'ready') text('FULL THROTTLE TO LAUNCH', W / 2, H * 0.3, 15, p.catT > 0 ? AMBER : '#fff');
@@ -323,16 +300,17 @@ export function createHud(canvas) {
     }
 
     if (wingUp(g)) text(`${CALLSIGN}: ${ORDERS[g.wing.order]}${g.wing.hp < 60 ? '  (HIT)' : ''}`, 12, g.kit.towed ? 116 : 100, 11, BLUE, 'left');
-    if (callT > 0) text(call, W / 2, H * 0.57, 13, callColor);
+    const lift = g.tanker && g.plane.probe ? 18 : 0; // the refuelling hints take two lines
+    if (callT > 0) text(call, W / 2, Math.min(H * 0.57, floor - 49 - lift), 13, callColor);
 
     meatball(g);
-    radar(g, att);
+    if (!inDash) radar(g, att, ...radarSpot());
 
     warnings(g).forEach(([msg, color, blink], i) => {
       if (!blink || Math.floor(g.time * 4) % 2 === 0) text(msg, W / 2, H * 0.22 + i * 22, 18, color);
     });
-    if (extra.auto) text('AUTO-LAND ENGAGED', W / 2, H * 0.68, 13, '#6fc3ff');
-    if (messageT > 0) text(message, W / 2, H * 0.62, 15, '#fff');
+    if (extra.auto) text('AUTO-LAND ENGAGED', W / 2, Math.min(H * 0.68, floor - 66), 13, '#6fc3ff');
+    if (messageT > 0) text(message, W / 2, Math.min(H * 0.62, floor - 31 - lift), 15, '#fff');
     hitT = Math.max(0, hitT - dt);
     if (hitT > 0) { ctx.fillStyle = `rgba(255,40,20,${hitT})`; ctx.fillRect(0, 0, W, H); }
   }

@@ -40,6 +40,8 @@ Round ladder, weapons, enemies and weather are all tuned in `src/config.js`.
 
 ## What's in the missions
 
+- **Cockpit view:** a Super Hornet style dash with radar, stores page, attitude display, caution lights and an
+  approach (AOA) indexer. Wide screens add engine/fuel and standby instruments; upright phones keep a simple dash.
 - **Thirteen rounds**, launching from runways or a carrier. Carrier landings need gear and hook down; follow the meatball.
 - **Strike missions:** select bombs (Q) and release when the pipper is on the target. Missiles can't lock ground targets.
   SAM sites lose you when a hill is in the way.

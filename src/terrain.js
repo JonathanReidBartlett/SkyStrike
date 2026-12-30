@@ -72,6 +72,10 @@ function terrainAt(x, z) {
   const n = base(x + theme.seed * 1000, z - theme.seed * 700, theme.scale);
   const shaped = theme.cut ? Math.max(0, n - theme.cut) / (1 - theme.cut) : Math.pow(n, theme.pow);
   let h = shaped * theme.amp;
+  if (h > 0 && !theme.terrace) { // ridges and gullies on the high ground; lowlands and sea stay as they were
+    const ridge = 1 - Math.abs(noise(x / 430 + 3.7, z / 430 - 1.3) * 2 - 1);
+    h += (ridge - 0.6) * Math.min(h * 0.24, 120);
+  }
   if (theme.terrace) {
     const step = theme.terrace, f = h / step - Math.floor(h / step);
     h = (Math.floor(h / step) + smooth(0.7, 1, f)) * step;

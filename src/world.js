@@ -1,7 +1,8 @@
 // Three.js scene: terrain, runway, jets, effects and weather.
 import * as THREE from 'three';
 import { RUNWAY } from './config.js';
-import { heightAt, getTheme, padKey } from './terrain.js';
+import { heightAt, getTheme } from './terrain.js';
+import { createLandscape } from './landscape.js';
 import { forwardOf } from './flight.js';
 import { makeJet, makeTank, animateJet } from './jet.js';
 import { createFx } from './fx.js';
@@ -53,82 +54,7 @@ export function createWorld(canvas) {
   box(10, 45, 10, 0xb8b2a5, 130, 900);
   box(20, 8, 20, 0x2f4858, 130, 900);
   // Terrain and scenery are rebuilt whenever the round's theme changes.
-  let land = null, landTheme = null;
-  function buildLandscape(theme) {
-    const key = theme.label + padKey();
-    if (key === landTheme) return;
-    landTheme = key;
-    if (land) {
-      scene.remove(land);
-      land.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
-    }
-    land = new THREE.Group();
-    const size = 36000, seg = 220;
-    const geo = new THREE.PlaneGeometry(size, size, seg, seg).rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position, colors = [], col = new THREE.Color();
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i), h = heightAt(x, z);
-      pos.setY(i, h - 0.5);
-      const patch = Math.abs(Math.sin(Math.floor(x / 420) * 12.9898 + Math.floor(z / 420) * 78.233) * 43758.5453) % 1;
-      const band = theme.bands.find(([min]) => h > min);
-      col.set(band ? band[1] : theme.ground[Math.floor(patch * 3)]);
-      // the airbase sits on its own patch of land in the sea
-      if (theme.water && Math.abs(x) < 700 && Math.abs(z) < 2600) col.set(Math.abs(x) < 450 && Math.abs(z) < 2300 ? 0x55813f : 0xd9c98f);
-      col.offsetHSL(0, 0, (patch - 0.5) * (theme.water && h <= 0 ? 0.015 : 0.06));
-      colors.push(col.r, col.g, col.b);
-    }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
-    land.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true })));
-    scatter(theme, land);
-    scene.add(land);
-  }
-
-  function scatter(theme, group) {
-    const spots = [];
-    for (let tries = 0; spots.length < 1600 && tries < 9000; tries++) {
-      const side = Math.random() < 0.5 ? -1 : 1;
-      const x = side * (260 + Math.random() ** 1.5 * 4500), z = (Math.random() - 0.5) * 15000;
-      const h = heightAt(x, z);
-      if (theme.water && h < 2 && !(Math.abs(x) < 450 && Math.abs(z) < 2300)) continue;
-      if (h > 480) continue;
-      if (game0?.ground.some((t) => Math.hypot(t.pos.x - x, t.pos.z - z) < 90)) continue;
-      spots.push([x, h, z]);
-    }
-    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), tint = new THREE.Color();
-    const place = (geometry, palette, size, extra = {}) => {
-      const inst = new THREE.InstancedMesh(geometry, mat(0xffffff, extra), spots.length);
-      spots.forEach(([x, y, z], i) => {
-        const [sx, sy, sz] = size(i);
-        inst.setMatrixAt(i, m4.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sx, sy, sz)));
-        inst.setColorAt(i, tint.set(palette[i % palette.length]));
-      });
-      group.add(inst);
-    };
-    const r = (i, a, b) => a + ((Math.sin(i * 91.7) * 9973) % 1 + 1) % 1 * (b - a);
-    const cone = () => new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0);
-    const trunk = () => new THREE.CylinderGeometry(1, 1, 1, 5).translate(0, 0.5, 0);
-    if (theme.props === 'pines') place(cone(), [0x2f5130, 0x3a5f34, 0x264526], (i) => [9, r(i, 18, 34), 9]);
-    if (theme.props === 'snowpines') place(cone(), [0x2d4a45, 0xdfe9ee, 0x3f5c58], (i) => [9, r(i, 16, 32), 9]);
-    if (theme.props === 'autumn') place(new THREE.IcosahedronGeometry(1, 0).translate(0, 0.8, 0), [0xc4561f, 0xd99a1e, 0x9c2f1d, 0x6b7a2a], (i) => [r(i, 8, 16), r(i, 10, 18), r(i, 8, 16)]);
-    if (theme.props === 'cacti') place(trunk(), [0x4c7a3d, 0x5d8a45], (i) => [r(i, 1.5, 3), r(i, 8, 24), r(i, 1.5, 3)]);
-    if (theme.props === 'rocks') place(new THREE.DodecahedronGeometry(1), [0x6b4a3a, 0x3b3230, 0x8a5a40], (i) => [r(i, 6, 34), r(i, 4, 24), r(i, 6, 34)]);
-    if (theme.props === 'palms') {
-      place(trunk(), [0x8a6a45], (i) => [1.2, r(i, 14, 24), 1.2]);
-      place(new THREE.OctahedronGeometry(1), [0x2f8a3e, 0x3c9c46], (i) => [11, 2.5, 11]);
-      // lift the fronds to the top of each trunk
-      const fronds = group.children.at(-1);
-      spots.forEach(([x, y, z], i) => fronds.setMatrixAt(i, m4.compose(new THREE.Vector3(x, y + r(i, 14, 24), z), q, new THREE.Vector3(11, 2.5, 11))));
-    }
-    if (theme.props === 'city') {
-      place(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), [0x8b96a8, 0xb8aa98, 0x5f7690, 0xd4d7dc, 0x7a6a66],
-        (i) => [r(i, 30, 75), r(i, 20, 60) + (i % 13 === 0 ? 160 : 0), r(i, 30, 75)]);
-      const lights = new THREE.BufferGeometry().setFromPoints(spots.flatMap(([x, y, z], i) =>
-        [0, 1, 2].map((k) => new THREE.Vector3(x + r(i + k, -60, 60), y + r(i * 3 + k, 3, 40), z + r(i * 7 + k, -60, 60)))));
-      group.add(new THREE.Points(lights, new THREE.PointsMaterial({ color: 0xffd98a, size: 7 })));
-    }
-  }
-
+  const landscape = createLandscape(scene);
   // Landing gates on the southern approach
   const gates = new THREE.Group();
   const ring = new THREE.TorusGeometry(38, 1.6, 6, 28);
@@ -264,7 +190,7 @@ export function createWorld(canvas) {
 
   function update(game, view, dt) {
     if (game.weather !== weather) setWeather(game.weather);
-    buildLandscape(getTheme());
+    landscape.update(getTheme(), game, weather);
     if (game !== game0) { game0 = game; fx.reset(); }
     const p = game.plane;
     player.position.copy(p.pos);
